@@ -6,6 +6,7 @@
 import { verifyToken, can, PERMISSIONS, isReportsKey, LINEN_PERMS } from './lib/auth.js';
 import * as L from './lib/logic.js';
 import * as Linen from './lib/linen.js';
+import { DESK_PATH, deskNeeds, verifyDesk } from './lib/desk-link.js';
 import { vapidPublicKey, addSubscription, removeSubscription, listDevices, updateSubscription, removeSubscriptionById } from './lib/push.js';
 
 const json = (status, body) => ({ status, body });
@@ -100,6 +101,16 @@ export async function handleRequest({ method, path, query = {}, body = {}, heade
         const o = await L.guestSendMessage(publicId, body.text);
         return json(200, guestView(o));
       }
+    }
+
+    // HIVE asking what is waiting on the front desk (see lib/desk-link.js).
+    // Not a signed-in person: a signed request from the staff app's server.
+    if (parts[0] === 'link' && parts[1] === 'desk' && m === 'POST') {
+      const secret = process.env.DESK_LINK_KEY || '';
+      if (!secret) return json(503, { error: 'The laundry is not linked to HIVE yet: DESK_LINK_KEY is not set.' });
+      const signed = verifyDesk(secret, { at: headers['x-desk-at'] || headers['X-Desk-At'], sig: headers['x-desk-sig'] || headers['X-Desk-Sig'], path: DESK_PATH });
+      if (!signed) return json(401, { error: 'That request was not signed by HIVE.' });
+      return json(200, { ok: true, items: deskNeeds(await L.listOrders(), await L.getSettings()) });
     }
 
     if (parts[0] === 'orders' && parts.length === 1 && m === 'POST') {

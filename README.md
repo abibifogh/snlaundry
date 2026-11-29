@@ -123,6 +123,14 @@ Two more, only if this site is joined to the group hub — see
 | `INSIGHT_SSO_URL` | `https://insight.niceoperation.com/api/sso/redeem` |
 | `INSIGHT_SSO_SECRET` | The same value Insight holds as `SSO_SECRET_LAUNDRY` |
 
+And one more, only if HIVE's Reception screen should show what the laundry has
+waiting on the front desk — see **Letting HIVE ask what is waiting on the front
+desk** below:
+
+| Key | Value |
+|-----|-------|
+| `DESK_LINK_KEY` | A long random value, also typed into HIVE under Reception → Setup |
+
 Then **Deploys → Trigger deploy → Deploy site** so the variables take effect.
 
 ### 4. First-run setup
@@ -207,6 +215,41 @@ working as soon as Netlify redeploys.
 
 ---
 
+## Letting HIVE ask what is waiting on the front desk
+
+Receptionists work from **Reception** in HIVE (`staff.niceoperation.com/reception`).
+That screen lists the laundry orders that need them, and HIVE will not let a
+shift be closed while one does. HIVE asks this site for the list, server to
+server, each time the screen is drawn and again when a till is closed.
+
+What holds a shift open is only ever something the receptionist can do there
+and then:
+
+- a **new order** waiting to be accepted;
+- with **Payment up front** switched on, an accepted order **not yet paid**;
+- a **guest's message** nobody has answered.
+
+An order that is ready and has sat uncollected longer than the "ready too long"
+setting is listed as well, and holds nothing up: the guest may simply be out.
+
+What is sent is an order's number, the guest's name and room, and one line
+saying what is needed. No prices, no message text, no email addresses.
+
+1. Generate a key:
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
+2. In Netlify → **Site configuration → Environment variables**, add
+   `DESK_LINK_KEY` with that value. Redeploy so it takes effect.
+3. In HIVE, open **Reception → Setup**. Type this site's address under
+   **Laundry app address**, paste the *same* value under **Shared key**, save,
+   and press **Test**. It should say how many orders are waiting.
+
+The key opens `POST /api/link/desk` and nothing else. Every request is signed
+with it and refused if it is more than five minutes old. With no key set here,
+the address answers 503 and HIVE says the laundry is not connected; nothing in
+HIVE is held up by that.
+
+---
+
 ## Email
 
 The app auto-selects a backend: **Gmail SMTP** if `GMAIL_USER` + `GMAIL_APP_PASSWORD` are set, otherwise **Resend** if `RESEND_API_KEY` is set, otherwise **dry-run** (logged only — handy for local testing).
@@ -268,6 +311,7 @@ npm test                 # backend/logic tests (order lifecycle, pricing, auth,
                          # permissions, reporting, messaging, stuck-order alerts,
                          # and the group-hub sign-in hand-off)
 node test/sso.mjs        # just the hand-off
+node test/desk-link.mjs  # what HIVE's Reception screen is told is waiting on the desk
 node test/linen.mjs      # bed linen & towels
 node test/dom-smoke.mjs  # browser smoke test (needs: npm i jsdom) — boots the real
                          # HTML/JS and drives the UI
