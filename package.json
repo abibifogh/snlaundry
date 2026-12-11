@@ -10,7 +10,7 @@
     "gen-vapid": "node scripts/gen-vapid.mjs"
   },
   "dependencies": {
-    "@netlify/blobs": "^8.1.0",
+    "@netlify/blobs": "^11.1.12",
     "nodemailer": "^10.6.6",
     "web-push": "^3.6.7"
   },
