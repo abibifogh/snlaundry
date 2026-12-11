@@ -19,18 +19,31 @@ import { readJSONFresh, writeJSON } from './store.js';
 // where only the site can read it. Setting SESSION_SECRET takes over from it
 // (everybody signs in once more).
 const SECRET_KEY = '__session_secret';
+// How long a copy of the stored secret is trusted before the store is asked again.
+export const SECRET_RECHECK_MS = 30 * 1000;
 let _kept = null;
+let _keptAt = 0;
 
-/** Before any session is signed or checked: the secret is found, or made and kept. */
-export async function prepareSecret() {
-  if (process.env.SESSION_SECRET || _kept) return;
+/**
+ * Before any session is signed or checked: the secret is found, or made and kept.
+ *
+ * The store is the one that counts, never this copy. Two copies of the site
+ * that start in the same moment can each make a secret, and only one of the
+ * two is the one kept: so the kept one is read again every half minute, and a
+ * copy that made the other one drops it for the kept one. Without that, it
+ * would go on signing sessions the rest of the site refuses, and people would
+ * be let in and thrown out at random for as long as that copy lived.
+ */
+export async function prepareSecret(now = Date.now()) {
+  if (process.env.SESSION_SECRET) return;
+  if (_kept && now - _keptAt < SECRET_RECHECK_MS) return;
   let doc = await readJSONFresh(SECRET_KEY, null);
   if (!doc?.value) {
     await writeJSON(SECRET_KEY, { value: crypto.randomBytes(32).toString('hex'), createdAt: new Date().toISOString() });
-    // Two that start at once each make one: whichever was kept is the one both use.
     doc = await readJSONFresh(SECRET_KEY, null);
   }
   _kept = doc.value;
+  _keptAt = now;
 }
 
 /** Where the secret comes from, for /api/health: 'env' as it should be, or 'stored'. */

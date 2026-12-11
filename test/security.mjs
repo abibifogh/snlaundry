@@ -53,6 +53,7 @@ try {
 
   const kept = path.join(dir, '__session_secret.json');
   ok('the site made a secret of its own and kept it', existsSync(kept) && /^[0-9a-f]{64}$/.test(JSON.parse(readFileSync(kept, 'utf8')).value));
+  const firstSecret = JSON.parse(readFileSync(kept, 'utf8')).value;
   r = await api('GET', '/api/health');
   ok('health says the secret is the stored one', r.body.sessionSecret === 'stored', JSON.stringify(r.body));
   ok('health never shows the secret itself', !JSON.stringify(r.body).includes(JSON.parse(readFileSync(kept, 'utf8')).value));
@@ -70,6 +71,20 @@ try {
   r = await api('GET', '/api/backup', { headers: H(adminT) });
   ok('the backup does not carry the secret or the wrong-PIN counts',
     r.status === 200 && !JSON.stringify(r.body).includes('__session_secret') && !JSON.stringify(r.body).includes(JSON.parse(readFileSync(kept, 'utf8')).value));
+
+  // Another copy of the site started in the same moment and its secret is the one that was kept.
+  const others = 'f'.repeat(64);
+  await store.writeJSON('__session_secret', { value: others, createdAt: new Date().toISOString() });
+  const fromTheOther = tokenSignedWith(others, { id: admin.id, name: admin.name, role: 'admin' });
+  await A.prepareSecret(Date.now() + 1000);
+  ok('for half a minute this copy trusts the secret it holds', A.verifyToken(adminT)?.id === admin.id);
+  await A.prepareSecret(Date.now() + A.SECRET_RECHECK_MS + 1000);
+  ok('then it takes the kept one, and accepts what the other copy signed', A.verifyToken(fromTheOther)?.id === admin.id && A.verifyToken(adminT) === null);
+  ok('and never makes a new one over a secret that is there', JSON.parse(readFileSync(kept, 'utf8')).value === others);
+  // Put back, for the rest of these tests.
+  await store.writeJSON('__session_secret', { value: firstSecret, createdAt: new Date().toISOString() });
+  await A.prepareSecret(Date.now() + 3 * A.SECRET_RECHECK_MS);
+  ok('with the first secret back, the first session is good again', A.verifyToken(adminT)?.id === admin.id);
 
   process.env.SESSION_SECRET = 'set-by-the-owner';
   ok('SESSION_SECRET, once set, is the one used', A.secretSource() === 'env' && A.verifyToken(adminT) === null && A.verifyToken(A.signToken({ id: 'x' }))?.id === 'x');
