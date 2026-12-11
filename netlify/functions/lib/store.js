@@ -110,3 +110,57 @@ export async function storeInfo() {
   const mode = await getBackend();
   return { mode, onNetlify: onNetlify(), blobsError: _blobsError, dataDir: mode === 'file' ? dataDir() : undefined };
 }
+
+// A read that is never an old copy.
+//
+// Netlify Blobs may answer an ordinary read from a copy up to a minute old.
+// For the few things where a minute matters (the session secret, just made),
+// this asks for the newest, and falls back to an ordinary read where the
+// site's set-up cannot give one.
+export async function readJSONFresh(key, fallback = null) {
+  const mode = await getBackend();
+  if (mode !== 'blobs') return readJSON(key, fallback);
+  try {
+    const val = await _blobs.get(key, { type: 'json', consistency: 'strong' });
+    return val === null || val === undefined ? fallback : val;
+  } catch {
+    return readJSON(key, fallback);
+  }
+}
+
+// ---- Marks ----
+//
+// Many small entries under one prefix, each written on its own and listed
+// together. Unlike one shared document, two writes at the same instant never
+// overwrite each other, which is what counting needs. The name is the whole
+// of a mark; it holds nothing else.
+function markPath(key) {
+  return path.join(dataDir(), `${key}.mark`);
+}
+
+export async function putMark(key) {
+  const mode = await getBackend();
+  if (mode === 'blobs') { await _blobs.set(key, '1'); return; }
+  await fs.mkdir(path.dirname(markPath(key)), { recursive: true });
+  await fs.writeFile(markPath(key), '', 'utf8');
+}
+
+export async function listMarks(prefix) {
+  const mode = await getBackend();
+  if (mode === 'blobs') return (await _blobs.list({ prefix })).blobs.map((b) => b.key);
+  try {
+    const names = await fs.readdir(path.join(dataDir(), prefix));
+    return names.filter((n) => n.endsWith('.mark')).map((n) => prefix + n.slice(0, -'.mark'.length));
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+export async function dropMarks(keys) {
+  const mode = await getBackend();
+  await Promise.all(keys.map(async (key) => {
+    if (mode === 'blobs') return _blobs.delete(key);
+    try { await fs.unlink(markPath(key)); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+  }));
+}

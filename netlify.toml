@@ -35,3 +35,27 @@
 # Runs every 15 minutes; the handler applies the admin-set threshold.
 [functions."stuck-check"]
   schedule = "*/15 * * * *"
+
+# ---------------------------------------------------------------- Safety ---
+# Sent with every page and file. (The functions behind /api and /sso send the
+# same for their own answers.)
+#
+# - Strict-Transport-Security: the browser only ever comes here over https.
+# - X-Content-Type-Options: a file is never guessed to be another kind of file.
+# - X-Frame-Options / frame-ancestors: no other site can show these pages
+#   inside one of its own, so nobody can be tricked into tapping through one.
+# - Referrer-Policy: other sites are not told which page somebody came from.
+# - Permissions-Policy: the camera is for this site alone (scanning linen
+#   codes); the microphone, location and the rest are off.
+# - Content-Security-Policy: scripts, styles and data come from this site and
+#   nowhere else. The one outside source is Google Fonts, for the lettering.
+#   'unsafe-inline' stays because the screens are built with on-page handlers.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"

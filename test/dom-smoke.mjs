@@ -66,8 +66,8 @@ async function loadPage(htmlFile, jsFile, { search = '' } = {}) {
 
 try {
   // Seed: set up admin + settings + one order via API first.
-  await handleRequest({ method: 'POST', path: '/api/setup', body: { hostelName: 'DOM Hostel', adminName: 'Ada', adminPin: '1234' } });
-  const auth = await handleRequest({ method: 'POST', path: '/api/auth/pin', body: { pin: '1234' } });
+  await handleRequest({ method: 'POST', path: '/api/setup', body: { hostelName: 'DOM Hostel', adminName: 'Ada', adminPin: '123412' } });
+  const auth = await handleRequest({ method: 'POST', path: '/api/auth/pin', body: { pin: '123412' } });
   const H = { authorization: `Bearer ${auth.body.token}` };
   await handleRequest({ method: 'PUT', path: '/api/settings', headers: H, body: { currency: { code: 'USD', symbol: '$' }, pricePerLoad: 6, piecesPerLoad: 25 } });
 
@@ -95,7 +95,7 @@ try {
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Backspace' }));
   ok('keyboard backspace clears it', w.document.querySelector('#pinDots').textContent.trim() === '');
   // enter admin PIN via the pad
-  ['1', '2', '3', '4', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
+  ['1', '2', '3', '4', '1', '2', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
   await sleep(120);
   ok('app shell shown after correct PIN', !w.document.querySelector('#app').classList.contains('hidden'));
   ok('admin sees all tabs (orders,linen,messages,reports,cashiers,settings,guide)', w.document.querySelectorAll('#tabs button').length === 7, w.document.querySelectorAll('#tabs button').length + '');
@@ -232,9 +232,9 @@ try {
   ok('saved sizes include Bunk and the renamed Super king bed', !!doc.bedSets.Bunk && doc.rooms[0].beds[1].size === 'Super king' && !doc.bedSets.King);
 
   out.push('\n▶ Housekeeping sign-in');
-  await handleRequest({ method: 'POST', path: '/api/cashiers', headers: H, body: { name: 'Ama', pin: '5555', role: 'housekeeping' } });
+  await handleRequest({ method: 'POST', path: '/api/cashiers', headers: H, body: { name: 'Ama', pin: '555555', role: 'housekeeping' } });
   w = await loadPage('app.html', ['brand.js', 'guide.js', 'app.js', 'linen.js', 'linen-simple.js']);
-  ['5', '5', '5', '5', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
+  ['5', '5', '5', '5', '5', '5', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
   await sleep(150);
   const hkTabs = [...w.document.querySelectorAll('#tabs button')].map(b => b.dataset.tab).join(',');
   ok('housekeeping sees only Linen and Guide', hkTabs === 'linen,guide', hkTabs);
@@ -291,9 +291,9 @@ try {
   // Fill the dirty bin: the two missing pieces turn up, and the bed is stripped again.
   await handleRequest({ method: 'POST', path: '/api/linen/found', headers: H, body: { codes: onBed1.slice(1) } });
   await handleRequest({ method: 'POST', path: '/api/linen/change', headers: H, body: { room: 'Akoma', bed: ld.rooms[0].beds[0].id, off: [clean[0], clean[1], cleanPc[0]] } });
-  await handleRequest({ method: 'POST', path: '/api/cashiers', headers: H, body: { name: 'Kojo', pin: '6666', role: 'laundry' } });
+  await handleRequest({ method: 'POST', path: '/api/cashiers', headers: H, body: { name: 'Kojo', pin: '666666', role: 'laundry' } });
   w = await loadPage('app.html', ['brand.js', 'guide.js', 'app.js', 'linen.js', 'linen-simple.js']);
-  ['6', '6', '6', '6', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
+  ['6', '6', '6', '6', '6', '6', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
   await sleep(150);
   [...w.document.querySelectorAll('#tabs button')].find(b => b.dataset.tab === 'linen').click(); await sleep(120);
   const v2 = () => w.document.querySelector('#view').textContent;
@@ -314,7 +314,7 @@ try {
 
   out.push('\n▶ Supervisor: needs checking');
   w = await loadPage('app.html', ['brand.js', 'guide.js', 'app.js', 'linen.js', 'linen-simple.js']);
-  ['1', '2', '3', '4', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
+  ['1', '2', '3', '4', '1', '2', 'OK'].forEach(k => [...w.document.querySelectorAll('#pinpad button')].find(b => b.textContent === k).click());
   await sleep(150);
   [...w.document.querySelectorAll('#tabs button')].find(b => b.dataset.tab === 'linen').click(); await sleep(120);
   ok('admin sees a Needs checking count', /Needs checking\d+/.test(w.document.querySelector('.ln-subnav').textContent), w.document.querySelector('.ln-subnav').textContent);

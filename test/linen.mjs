@@ -21,15 +21,15 @@ const H = (t) => ({ authorization: `Bearer ${t}` });
 const piece = (doc, code) => doc.pieces.find((p) => p.code === code);
 
 try {
-  await api('POST', '/api/setup', { body: { hostelName: 'somewhere nice', adminName: 'Akosua', adminPin: '1234' } });
-  const adminT = (await api('POST', '/api/auth/pin', { body: { pin: '1234' } })).body.token;
+  await api('POST', '/api/setup', { body: { hostelName: 'somewhere nice', adminName: 'Akosua', adminPin: '123412' } });
+  const adminT = (await api('POST', '/api/auth/pin', { body: { pin: '123412' } })).body.token;
   const A = H(adminT);
-  await api('POST', '/api/cashiers', { headers: A, body: { name: 'Ama', pin: '2222', role: 'housekeeping' } });
-  await api('POST', '/api/cashiers', { headers: A, body: { name: 'Kojo', pin: '3333', role: 'laundry' } });
-  await api('POST', '/api/cashiers', { headers: A, body: { name: 'Esi', pin: '4444', role: 'cashier' } });
-  const hk = H((await api('POST', '/api/auth/pin', { body: { pin: '2222' } })).body.token);
-  const ld = H((await api('POST', '/api/auth/pin', { body: { pin: '3333' } })).body.token);
-  const cs = H((await api('POST', '/api/auth/pin', { body: { pin: '4444' } })).body.token);
+  await api('POST', '/api/cashiers', { headers: A, body: { name: 'Ama', pin: '222222', role: 'housekeeping' } });
+  await api('POST', '/api/cashiers', { headers: A, body: { name: 'Kojo', pin: '333333', role: 'laundry' } });
+  await api('POST', '/api/cashiers', { headers: A, body: { name: 'Esi', pin: '444444', role: 'cashier' } });
+  const hk = H((await api('POST', '/api/auth/pin', { body: { pin: '222222' } })).body.token);
+  const ld = H((await api('POST', '/api/auth/pin', { body: { pin: '333333' } })).body.token);
+  const cs = H((await api('POST', '/api/auth/pin', { body: { pin: '444444' } })).body.token);
 
   section('Roles and access');
   let r = await api('GET', '/api/cashiers', { headers: A });

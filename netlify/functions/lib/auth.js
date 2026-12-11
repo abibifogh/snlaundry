@@ -9,22 +9,65 @@
 //     access levels).
 
 import crypto from 'node:crypto';
+import { readJSONFresh, writeJSON } from './store.js';
 
-const SECRET = () => process.env.SESSION_SECRET || 'dev-insecure-secret-change-me';
+// ---- The session secret ----
+//
+// Sessions are signed with SESSION_SECRET, set in Netlify. This code is public,
+// so there is no secret written in it to fall back on: a site with none set
+// makes a random one the first time it is needed and keeps it in the store,
+// where only the site can read it. Setting SESSION_SECRET takes over from it
+// (everybody signs in once more).
+const SECRET_KEY = '__session_secret';
+let _kept = null;
 
-// ---- PIN hashing (salted SHA-256; PINs are short so we also rate-context them) ----
-export function hashPin(pin, salt) {
-  const s = salt || crypto.randomBytes(16).toString('hex');
-  const h = crypto.createHash('sha256').update(`${s}:${pin}`).digest('hex');
-  return { salt: s, hash: h };
+/** Before any session is signed or checked: the secret is found, or made and kept. */
+export async function prepareSecret() {
+  if (process.env.SESSION_SECRET || _kept) return;
+  let doc = await readJSONFresh(SECRET_KEY, null);
+  if (!doc?.value) {
+    await writeJSON(SECRET_KEY, { value: crypto.randomBytes(32).toString('hex'), createdAt: new Date().toISOString() });
+    // Two that start at once each make one: whichever was kept is the one both use.
+    doc = await readJSONFresh(SECRET_KEY, null);
+  }
+  _kept = doc.value;
 }
 
-export function verifyPin(pin, salt, hash) {
-  const h = crypto.createHash('sha256').update(`${salt}:${pin}`).digest('hex');
-  // constant-time compare
-  const a = Buffer.from(h);
-  const b = Buffer.from(hash);
+/** Where the secret comes from, for /api/health: 'env' as it should be, or 'stored'. */
+export const secretSource = () => (process.env.SESSION_SECRET ? 'env' : 'stored');
+
+const SECRET = () => {
+  const s = process.env.SESSION_SECRET || _kept;
+  if (!s) throw new Error('The session secret is not ready: prepareSecret() runs first.');
+  return s;
+};
+
+// ---- PIN hashing ----
+//
+// scrypt, salted: slow on purpose, so a copy of the stored PINs is not read
+// back in a moment. PINs kept the older way (one round of SHA-256) still open
+// the door, and are kept the new way the next time their person signs in.
+const SCRYPT = { N: 8192, r: 8, p: 1 };
+const scryptHex = (pin, salt) => crypto.scryptSync(String(pin), String(salt), 32, SCRYPT).toString('hex');
+const sha256Hex = (pin, salt) => crypto.createHash('sha256').update(`${salt}:${pin}`).digest('hex');
+const sameText = (x, y) => {
+  const a = Buffer.from(String(x));
+  const b = Buffer.from(String(y));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+export function hashPin(pin, salt) {
+  const s = salt || crypto.randomBytes(16).toString('hex');
+  return { salt: s, hash: `s1$${scryptHex(pin, s)}` };
+}
+
+/** Kept the older, fast way: to be kept again once the PIN is known. */
+export const isOldHash = (hash) => !String(hash || '').startsWith('s1$');
+
+export function verifyPin(pin, salt, hash) {
+  const kept = String(hash || '');
+  if (kept.startsWith('s1$')) return sameText(scryptHex(pin, salt), kept.slice(3));
+  return sameText(sha256Hex(pin, salt), kept);
 }
 
 // ---- Session tokens (compact HMAC-signed, stateless) ----

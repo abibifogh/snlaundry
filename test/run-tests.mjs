@@ -40,16 +40,16 @@ try {
   let r = await api('GET', '/api/status');
   ok('status reports not set up', r.status === 200 && r.body.isSetup === false);
 
-  r = await api('POST', '/api/setup', { body: { hostelName: 'Blue Wave Hostel', adminName: 'Ada', adminPin: '1234' } });
+  r = await api('POST', '/api/setup', { body: { hostelName: 'Blue Wave Hostel', adminName: 'Ada', adminPin: '123412' } });
   ok('setup succeeds', r.status === 200 && r.body.ok);
 
-  r = await api('POST', '/api/setup', { body: { hostelName: 'x', adminPin: '9999' } });
+  r = await api('POST', '/api/setup', { body: { hostelName: 'x', adminPin: '999999' } });
   ok('cannot set up twice', r.status === 409);
 
-  r = await api('POST', '/api/auth/pin', { body: { pin: '0000' } });
+  r = await api('POST', '/api/auth/pin', { body: { pin: '000000' } });
   ok('wrong PIN rejected', r.status === 401);
 
-  r = await api('POST', '/api/auth/pin', { body: { pin: '1234' } });
+  r = await api('POST', '/api/auth/pin', { body: { pin: '123412' } });
   ok('admin PIN authenticates', r.status === 200 && r.body.user.role === 'admin', JSON.stringify(r.body));
   const adminToken = r.body.token;
   const adminUser = r.body.user;
@@ -74,16 +74,16 @@ try {
   section('Cashiers, PINs & access levels');
   r = await api('POST', '/api/cashiers', {
     headers: authH(adminToken),
-    body: { name: 'Ben', pin: '5678', role: 'cashier',
+    body: { name: 'Ben', pin: '567856', role: 'cashier',
       permissions: { acceptOrders: true, advanceStatus: true, modifyAccepted: false, viewReports: false, exportReports: false, cancelOrders: false, messageGuests: true } },
   });
   ok('admin creates a cashier', r.status === 201 && r.body.role === 'cashier');
   const benId = r.body.id;
 
-  r = await api('POST', '/api/cashiers', { headers: authH(adminToken), body: { name: 'Dup', pin: '5678' } });
+  r = await api('POST', '/api/cashiers', { headers: authH(adminToken), body: { name: 'Dup', pin: '567856' } });
   ok('duplicate PIN rejected', r.status === 409);
 
-  r = await api('POST', '/api/auth/pin', { body: { pin: '5678' } });
+  r = await api('POST', '/api/auth/pin', { body: { pin: '567856' } });
   ok('cashier PIN switches user (no full login)', r.status === 200 && r.body.user.name === 'Ben');
   const benToken = r.body.token;
 
@@ -206,7 +206,7 @@ try {
   section('Auth guards');
   r = await api('GET', '/api/orders');
   ok('unauthenticated order list blocked', r.status === 401);
-  r = await api('POST', '/api/cashiers', { headers: authH(benToken), body: { name: 'X', pin: '1111' } });
+  r = await api('POST', '/api/cashiers', { headers: authH(benToken), body: { name: 'X', pin: '111111' } });
   ok('cashier cannot manage cashiers', r.status === 403);
   r = await api('DELETE', `/api/cashiers/${adminUser.id}`, { headers: authH(adminToken) });
   ok('cannot delete last admin', r.status === 400);

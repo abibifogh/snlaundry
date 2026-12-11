@@ -25,8 +25,8 @@ const H = (t) => ({ authorization: `Bearer ${t}` });
 const CUR_SHIFT = ((h) => (h >= 6 && h < 14) ? 'AM' : (h >= 14 && h < 22) ? 'PM' : 'Night')(new Date().getHours());
 
 try {
-  await api('POST', '/api/setup', { body: { hostelName: 'somewhere nice', adminName: 'Ama', adminPin: '1234' } });
-  const auth = await api('POST', '/api/auth/pin', { body: { pin: '1234' } });
+  await api('POST', '/api/setup', { body: { hostelName: 'somewhere nice', adminName: 'Ama', adminPin: '123412' } });
+  const auth = await api('POST', '/api/auth/pin', { body: { pin: '123412' } });
   const adminT = auth.body.token;
   await api('PUT', '/api/settings', { headers: H(adminT), body: { currency: { code: 'GHS', symbol: '₵' }, pricePerLoad: 10, piecesPerLoad: 25 } });
 
@@ -78,9 +78,9 @@ try {
   ok('admin reverts cleaning → accepted', r.status === 200 && r.body.status === 'accepted', JSON.stringify(r.body.error || r.body.status));
 
   // cashier without reverseStatus cannot revert
-  r = await api('POST', '/api/cashiers', { headers: H(adminT), body: { name: 'Yaw', pin: '4321', role: 'cashier', permissions: { advanceStatus: true, reverseStatus: false } } });
+  r = await api('POST', '/api/cashiers', { headers: H(adminT), body: { name: 'Yaw', pin: '432143', role: 'cashier', permissions: { advanceStatus: true, reverseStatus: false } } });
   const yawId = r.body.id;
-  const yawAuth = await api('POST', '/api/auth/pin', { body: { pin: '4321' } });
+  const yawAuth = await api('POST', '/api/auth/pin', { body: { pin: '432143' } });
   r = await api('POST', `/api/orders/${B}/revert`, { headers: H(yawAuth.body.token), body: {} });
   ok('cashier without reverseStatus blocked', r.status === 403, `got ${r.status}`);
 
@@ -168,17 +168,17 @@ try {
   ok('only one shift open after handover', r.body.filter(s => s.status === 'open').length === 1);
 
   section('Staff invitation email');
-  r = await api('POST', `/api/cashiers/${yawId}/invite`, { headers: H(adminT), body: { email: 'yaw@example.com', pin: '0000' } });
+  r = await api('POST', `/api/cashiers/${yawId}/invite`, { headers: H(adminT), body: { email: 'yaw@example.com', pin: '000000' } });
   ok('invite rejected when the PIN is wrong', r.status === 400, `got ${r.status}`);
   clearSentLog();
-  r = await api('POST', `/api/cashiers/${yawId}/invite`, { headers: H(adminT), body: { email: 'yaw@example.com', pin: '4321' } });
+  r = await api('POST', `/api/cashiers/${yawId}/invite`, { headers: H(adminT), body: { email: 'yaw@example.com', pin: '432143' } });
   ok('invite sent with the correct PIN', r.status === 200 && r.body.sentTo === 'yaw@example.com', JSON.stringify(r.body));
   ok('invitation email dispatched', sentLog().some((e) => e.to === 'yaw@example.com' && /invited/i.test(e.subject)));
   r = await api('GET', '/api/cashiers', { headers: H(adminT) });
   ok('cashier email stored from invite', (r.body.find((x) => x.id === yawId) || {}).email === 'yaw@example.com');
-  r = await api('POST', `/api/cashiers/${yawId}/invite`, { headers: H(yawAuth.body.token), body: { email: 'x@x.com', pin: '4321' } });
+  r = await api('POST', `/api/cashiers/${yawId}/invite`, { headers: H(yawAuth.body.token), body: { email: 'x@x.com', pin: '432143' } });
   ok('non-manager cannot send invites', r.status === 403);
-  const inv = inviteEmail({ name: 'Yaw Mensah', role: 'admin', permissions: {}, pin: '4321' }, { hostelName: 'somewhere nice', accentColor: '#0f766e', baseUrl: 'https://x.netlify.app' }, { inviterName: 'Ama' });
+  const inv = inviteEmail({ name: 'Yaw Mensah', role: 'admin', permissions: {}, pin: '432143' }, { hostelName: 'somewhere nice', accentColor: '#0f766e', baseUrl: 'https://x.netlify.app' }, { inviterName: 'Ama' });
   ok('invite email includes the PIN', /4321/.test(inv.html));
   ok('invite email states admin full access + app link', /Administrator/.test(inv.html) && /full access/i.test(inv.html) && /https:\/\/x\.netlify\.app\/app/.test(inv.html));
   ok('invite email has no do-not-reply footer', !/do not reply/i.test(inv.html));
@@ -186,7 +186,7 @@ try {
   process.env.URL = 'https://fallback.netlify.app';
   ok('email URL falls back to the Netlify site URL', effectiveBaseUrl({ baseUrl: '' }) === 'https://fallback.netlify.app');
   ok('an explicit Base URL wins (trailing slash trimmed)', effectiveBaseUrl({ baseUrl: 'https://custom.example/' }) === 'https://custom.example');
-  const invFb = inviteEmail({ name: 'Kofi', role: 'cashier', permissions: { acceptOrders: true }, pin: '2468' }, { hostelName: 'X', baseUrl: 'https://fallback.netlify.app' }, {});
+  const invFb = inviteEmail({ name: 'Kofi', role: 'cashier', permissions: { acceptOrders: true }, pin: '246824' }, { hostelName: 'X', baseUrl: 'https://fallback.netlify.app' }, {});
   ok('invite email shows the Open-app button + link', /Open the laundry app/.test(invFb.html) && /https:\/\/fallback\.netlify\.app\/app/.test(invFb.html));
   delete process.env.URL;
 
@@ -248,10 +248,10 @@ try {
   ok('equal from/to disables quiet entirely', inQuietHours(new Date(), 0, 0) === false);
 
   section('Laundry person role');
-  r = await api('POST', '/api/cashiers', { headers: H(adminT), body: { name: 'Kwame', pin: '2020', role: 'laundry' } });
+  r = await api('POST', '/api/cashiers', { headers: H(adminT), body: { name: 'Kwame', pin: '202020', role: 'laundry' } });
   ok('laundry role created', r.status === 201 && r.body.role === 'laundry', JSON.stringify(r.body));
   ok('laundry has advanceStatus but not takePayment/acceptOrders', r.body.permissions.advanceStatus === true && !r.body.permissions.takePayment && !r.body.permissions.acceptOrders);
-  const laundryAuth = await api('POST', '/api/auth/pin', { body: { pin: '2020' } });
+  const laundryAuth = await api('POST', '/api/auth/pin', { body: { pin: '202020' } });
   const lo = await api('POST', '/api/orders', { body: { guestName: 'L Guest', guestEmail: 'l@example.com', items: 5 } });
   await api('POST', `/api/orders/${lo.body.id}/accept`, { headers: H(adminT), body: { room: 'Duafe', paymentStatus: 'paid', paymentMethod: 'cash' } });
   r = await api('POST', `/api/orders/${lo.body.id}/advance`, { headers: H(laundryAuth.body.token), body: {} });
@@ -359,9 +359,9 @@ try {
   await api('PUT', '/api/settings', { headers: H(adminT), body: { requireRoomOnAccept: true } });
 
   section('Partial payments (permission-gated)');
-  r = await api('POST', '/api/cashiers', { headers: H(adminT), body: { name: 'Pesa', pin: '7777', role: 'cashier', permissions: { takePayment: true, partialPayment: false, advanceStatus: true } } });
+  r = await api('POST', '/api/cashiers', { headers: H(adminT), body: { name: 'Pesa', pin: '777777', role: 'cashier', permissions: { takePayment: true, partialPayment: false, advanceStatus: true } } });
   ok('cashier created without partial-payment permission', r.status === 201 && r.body.permissions.partialPayment === false);
-  const pesaAuth = await api('POST', '/api/auth/pin', { body: { pin: '7777' } });
+  const pesaAuth = await api('POST', '/api/auth/pin', { body: { pin: '777777' } });
   const po = await api('POST', '/api/orders', { body: { guestName: 'Pay Guest', guestEmail: 'payg@example.com', items: 10, paymentTiming: 'pickup' } });
   r = await api('POST', `/api/orders/${po.body.id}/accept`, { headers: H(adminT), body: { room: 'X' } });
   ok('order accepted with computed price 10', r.body.price === 10 && r.body.amountPaid === 0, JSON.stringify(r.body.price));
@@ -654,7 +654,7 @@ try {
 
     // Grant it, then the same cashier can.
     await api('PATCH', `/api/cashiers/${yawId}`, { headers: H(adminT), body: { permissions: { acceptOrders: true, advanceStatus: true, takePayment: true, discount: true } } });
-    const yaw2 = await api('POST', '/api/auth/pin', { body: { pin: '4321' } });
+    const yaw2 = await api('POST', '/api/auth/pin', { body: { pin: '432143' } });
     r = await api('POST', `/api/orders/${g.body.id}/accept`, { headers: H(yaw2.body.token), body: { room: '8', price: 100, priceReason: 'flat', discountCode: 'LONGSTAY' } });
     ok('a cashier granted the permission can apply one', r.status === 200 && r.body.price === 85, JSON.stringify({ s: r.status, p: r.body.price }));
 
@@ -706,7 +706,7 @@ try {
       ['order', orderEmail('accepted', sample, settings).html],
       ['follow-up', followUpEmail([{ number: 1, guestName: 'Ama B', room: '3', status: 'accepted', acceptedAt: '2026-09-13T08:00:00.000Z' }], settings).html],
       ['ready-too-long', readyTooLongEmail([{ number: 1, guestName: 'Ama B', room: '3', readyAt: '2026-09-13T08:00:00.000Z' }], settings, 12).html],
-      ['invite', inviteEmail({ name: 'Yaw', role: 'cashier', permissions: {} }, settings, { pin: '4321' }).html],
+      ['invite', inviteEmail({ name: 'Yaw', role: 'cashier', permissions: {} }, settings, { pin: '432143' }).html],
     ];
     for (const [what, html] of mails) {
       ok(`${what} email inlines no data: image`, !/src="data:/.test(html), html.slice(0, 200));

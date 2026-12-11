@@ -415,7 +415,7 @@ function showSetup() {
   $('#setupBtn').onclick = async () => {
     const pin = $('#setupPin').value.trim();
     if (pin !== $('#setupPin2').value.trim()) return notice($('#setupMsg'), 'err', 'PINs do not match.');
-    if (!/^\d{4,8}$/.test(pin)) return notice($('#setupMsg'), 'err', 'PIN must be 4–8 digits.');
+    if (!/^\d{6,8}$/.test(pin)) return notice($('#setupMsg'), 'err', 'PIN must be 6–8 digits.');
     try {
       await api('POST', '/setup', { hostelName: $('#setupHostel').value.trim(), adminName: $('#setupAdmin').value.trim() || 'Admin', adminPin: pin });
       const auth = await api('POST', '/auth/pin', { pin });
@@ -501,10 +501,12 @@ async function submitPin() {
   if (state.pin.length < 4) return notice($('#pinMsg'), 'err', 'PIN is at least 4 digits.');
   let auth;
   try { auth = await api('POST', '/auth/pin', { pin: state.pin }); }
-  catch {
+  catch (err) {
     state.pin = ''; renderPinDots();
     const dots = $('#pinDots'); dots.classList.remove('shake'); void dots.offsetWidth; dots.classList.add('shake');
-    return notice($('#pinMsg'), 'err', 'That PIN didn’t match anyone. Try again.');
+    // Too many wrong PINs: the server says how long to wait, and that is what is shown.
+    const waiting = /^Too many/.test(err?.message || '');
+    return notice($('#pinMsg'), 'err', waiting ? err.message : 'That PIN didn’t match anyone. Try again.');
   }
 
   // Shift-boundary lock: decide continue vs. start-new.
@@ -532,6 +534,8 @@ async function afterAuth(auth) {
   state.settings = await api('GET', '/settings');
   await loadDiscounts();
   enterApp();
+  // A PIN from before the six-digit rule still opens the door, with a word about it.
+  if (auth.weakPin) toast('Your PIN is short. Ask an admin to give you one of 6 digits or more.');
 }
 function lock() {
   if (typeof lsCamStop === 'function') lsCamStop(); // never leave the camera on behind the lock screen
@@ -1553,8 +1557,8 @@ window.openCashier = (c) => {
       <option value="housekeeping" ${c && c.role === 'housekeeping' ? 'selected' : ''}>Housekeeping (linen only)</option>
       <option value="admin" ${c && c.role === 'admin' ? 'selected' : ''}>Admin (full access)</option>
     </select>
-    <label>PIN ${c ? '(leave blank to keep current)' : '(4–8 digits)'}</label>
-    <input id="cshPin" inputmode="numeric" maxlength="8" placeholder="${c ? '••••' : 'e.g. 4821'}">
+    <label>PIN ${c ? '(leave blank to keep current)' : '(6–8 digits)'}</label>
+    <input id="cshPin" inputmode="numeric" maxlength="8" placeholder="${c ? '••••••' : 'e.g. 482193'}">
     <div id="permBox" style="display:${c && c.role === 'admin' ? 'none' : 'block'};margin-top:10px">
       <label>Permissions</label>
       <div style="background:var(--sunk);border-radius:10px;padding:10px 14px">${checks}</div>
@@ -1599,7 +1603,7 @@ window.openInvite = (c) => {
     <label>Email address</label>
     <input id="invEmail" type="email" value="${esc(c.email || '')}" placeholder="name@example.com">
     <label>${esc(c.name)}'s current PIN</label>
-    <input id="invPin" inputmode="numeric" maxlength="8" placeholder="e.g. 4821">
+    <input id="invPin" inputmode="numeric" maxlength="8" placeholder="e.g. 482193">
     <button class="btn-full" style="margin-top:16px" onclick="doInvite('${c.id}')">Send invitation</button>
   `);
 };

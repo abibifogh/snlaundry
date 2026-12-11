@@ -12,9 +12,15 @@ const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
 process.env.FORCE_FILE_STORE = process.env.FORCE_FILE_STORE || '1';
 process.env.DATA_DIR = process.env.DATA_DIR || path.join(ROOT, '.data');
-process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'local-dev-secret';
 
 const { handleRequest } = await import('../netlify/functions/api.js');
+
+// The same safety headers Netlify sends (read from netlify.toml), so a page
+// that would be blocked on the live site is blocked here first.
+const toml = await fs.readFile(path.join(ROOT, 'netlify.toml'), 'utf8');
+const SAFE = Object.fromEntries(
+  [...(toml.split('[headers.values]')[1] || '').matchAll(/^\s*([A-Za-z-]+) = "(.*)"\s*$/gm)].map((m) => [m[1], m[2]]),
+);
 
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 const PRETTY = { '/order': 'order.html', '/track': 'track.html', '/app': 'app.html', '/': 'index.html' };
@@ -42,7 +48,7 @@ const server = http.createServer(async (req, res) => {
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end('Forbidden'); }
   try {
     const data = await fs.readFile(file);
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.writeHead(200, { ...SAFE, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
     res.end(data);
   } catch {
     res.writeHead(404); res.end('Not found');
