@@ -3,7 +3,8 @@
 // handleRequest() is exported separately so the test harness can drive every
 // endpoint without spinning up HTTP.
 
-import { verifyToken, can, PERMISSIONS, isReportsKey, LINEN_PERMS } from './lib/auth.js';
+import { verifyToken, can, PERMISSIONS, isReportsKey, LINEN_PERMS, prepareSecret, secretSource } from './lib/auth.js';
+import { addressOf, takeTurn, clearAddress } from './lib/throttle.js';
 import * as L from './lib/logic.js';
 import * as Linen from './lib/linen.js';
 import { vapidPublicKey, addSubscription, removeSubscription, listDevices, updateSubscription, removeSubscriptionById } from './lib/push.js';
@@ -49,8 +50,12 @@ export async function handleRequest({ method, path, query = {}, body = {}, heade
   const m = method.toUpperCase();
 
   try {
+    // The secret sessions are signed with: found, or made and kept, before anything is signed or checked.
+    await prepareSecret();
+
     // ---------- meta / public ----------
-    if (parts[0] === 'health') return json(200, { ok: true, storage: await (await import('./lib/store.js')).storeInfo() });
+    // 'env' when SESSION_SECRET is set in Netlify, as it should be; 'stored' when the site made its own.
+    if (parts[0] === 'health') return json(200, { ok: true, sessionSecret: secretSource(), storage: await (await import('./lib/store.js')).storeInfo() });
 
     // The hostel logo as a real image, for email clients (public, cacheable).
     if (parts[0] === 'logo' && m === 'GET') {
@@ -83,8 +88,16 @@ export async function handleRequest({ method, path, query = {}, body = {}, heade
     }
 
     if (parts[0] === 'auth' && parts[1] === 'pin' && m === 'POST') {
+      // Each try is written down before its PIN is looked at; past the limit none is looked at.
+      const address = addressOf(headers);
+      const turn = await takeTurn(address);
+      if (!turn.allowed) {
+        const minutes = Math.max(1, Math.ceil(turn.retryAfter / 60));
+        return { status: 429, body: { error: `Too many wrong PINs. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, retryAfter: turn.retryAfter }, retryAfter: turn.retryAfter };
+      }
       const res = await L.authenticatePin(body.pin);
-      if (!res) return json(401, { error: 'Incorrect PIN' });
+      if (!res) return json(401, { error: 'Incorrect PIN' }); // its mark stays: that is the count
+      await clearAddress(address);
       return json(200, res);
     }
 
@@ -339,6 +352,16 @@ function guestView(o) {
   };
 }
 
+// On every answer: never guessed as another kind of file, never shown inside
+// another site's page, and nothing about where it was asked from passed on.
+// (netlify.toml sets the same for the pages; functions answer for themselves.)
+const SAFE_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+};
+
 // ---------- Netlify handler adapter ----------
 export const handler = async (event) => {
   let body = {};
@@ -357,6 +380,7 @@ export const handler = async (event) => {
     return {
       statusCode: res.status,
       headers: {
+        ...SAFE_HEADERS,
         'Content-Type': res.contentType,
         // Immutable per version: the URL carries ?v= and changes when the logo does.
         'Cache-Control': 'public, max-age=86400',
@@ -369,6 +393,8 @@ export const handler = async (event) => {
     return {
       statusCode: res.status,
       headers: {
+        ...SAFE_HEADERS,
+        'Cache-Control': 'no-store',
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="${res.filename}"`,
       },
@@ -377,7 +403,12 @@ export const handler = async (event) => {
   }
   return {
     statusCode: res.status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      ...SAFE_HEADERS,
+      'Cache-Control': 'no-store',
+      'Content-Type': 'application/json',
+      ...(res.retryAfter ? { 'Retry-After': String(res.retryAfter) } : {}),
+    },
     body: JSON.stringify(res.body),
   };
 };

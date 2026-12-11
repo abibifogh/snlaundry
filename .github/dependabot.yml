@@ -1,0 +1,13 @@
+# Once a week GitHub looks for newer, safer versions of what this site uses
+# and opens a pull request for each.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

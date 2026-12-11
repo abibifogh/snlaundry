@@ -22,7 +22,8 @@
 // may do here is the role and the permission set on their own cashier record,
 // exactly as when they type their PIN.
 
-import { signToken } from './auth.js';
+import crypto from 'node:crypto';
+import { signToken, prepareSecret } from './auth.js';
 import * as L from './logic.js';
 
 /** The key the reception app reads its token from. Must match public/assets/app.js. */
@@ -130,6 +131,7 @@ export async function handleSsoArrival(code, options = {}) {
 
     // Its own token, with its own claims — the same three the PIN pad signs.
     // The hub's idea of a role never reaches it.
+    if (!options.sign) await prepareSecret();
     const token = (options.sign ?? signToken)({ id: user.id, name: user.name, role: user.role });
     return success(token);
   } catch (err) {
@@ -143,7 +145,28 @@ const HEADERS = {
   // A code is single-use and ninety seconds old, but there is still no reason
   // for the address that carried it to travel anywhere else.
   'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
 };
+
+/**
+ * The headers for one page, and the mark its own script and style carry.
+ *
+ * These two pages load nothing: no file, no picture, no other site. So the
+ * browser is told exactly that, and only the script and the style written
+ * here, carrying this answer's own mark, are let run.
+ */
+function pageHeaders() {
+  const mark = crypto.randomBytes(16).toString('base64');
+  return {
+    mark,
+    headers: {
+      ...HEADERS,
+      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${mark}'; style-src 'nonce-${mark}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+    },
+  };
+}
 
 /**
  * A value safe to drop inside a `<script>` element.
@@ -175,18 +198,19 @@ function jsString(value) {
  * and do not make it cacheable.
  */
 function success(token) {
+  const { mark, headers } = pageHeaders();
   return {
     statusCode: 200,
-    headers: HEADERS,
+    headers,
     body: `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Signing you in…</title>
-<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7fa;color:#1b2530;margin:0;display:grid;place-items:center;min-height:100vh}p{color:#5a6b7b}
+<style nonce="${mark}">body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7fa;color:#1b2530;margin:0;display:grid;place-items:center;min-height:100vh}p{color:#5a6b7b}
 @media (prefers-color-scheme:dark){body{background:#0e1419;color:#e8eef4}p{color:#93a3b3}}</style>
 </head><body>
 <p>Signing you in…</p>
-<script>
+<script nonce="${mark}">
   try { localStorage.setItem(${jsString(TOKEN_KEY)}, ${jsString(token)}); } catch (e) {}
   location.replace('/app.html');
 </script>
@@ -198,14 +222,15 @@ function success(token) {
 function failure(message) {
   const escaped = String(message).replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { mark, headers } = pageHeaders();
   return {
     statusCode: 400,
-    headers: HEADERS,
+    headers,
     body: `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Could not sign you in</title>
-<style>
+<style nonce="${mark}">
   body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7fa;color:#1b2530;margin:0;display:grid;place-items:center;min-height:100vh;padding:1.5rem}
   main{background:#fff;border:1px solid rgba(0,0,0,.1);border-radius:10px;padding:1.75rem;max-width:30rem}
   h1{font-size:1.15rem;margin:0 0 .6rem}

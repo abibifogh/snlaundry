@@ -1,0 +1,7 @@
+node_modules/
+# Local data: orders, PINs (hashed) and the session secret. Never committed.
+.data/
+.laundry-data/
+.env
+.env.*
+.netlify/

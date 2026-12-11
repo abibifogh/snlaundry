@@ -108,7 +108,7 @@ In Netlify: **Site configuration → Environment variables → Add**. Set `SESSI
 
 | Key | Value |
 |-----|-------|
-| `SESSION_SECRET` | A long random string. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `SESSION_SECRET` | A long random string. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. If it is left out the site makes one of its own and keeps it with its data; `/api/health` says which is in use (`"sessionSecret": "env"` or `"stored"`). Setting it signs everybody out once. |
 | `GMAIL_USER` | Your Gmail address (Gmail backend) |
 | `GMAIL_APP_PASSWORD` | A Gmail App Password — see "Sending with Gmail" below |
 | `EMAIL_FROM` | e.g. `somewhere nice <youraddress@gmail.com>` |
@@ -269,6 +269,7 @@ npm test                 # backend/logic tests (order lifecycle, pricing, auth,
                          # and the group-hub sign-in hand-off)
 node test/sso.mjs        # just the hand-off
 node test/linen.mjs      # bed linen & towels
+node test/security.mjs   # the door: session secret, PINs, wrong-PIN limit, headers
 node test/dom-smoke.mjs  # browser smoke test (needs: npm i jsdom) — boots the real
                          # HTML/JS and drives the UI
 ```
@@ -296,8 +297,25 @@ node test/dom-smoke.mjs  # browser smoke test (needs: npm i jsdom) — boots the
 
 ## Security notes
 
-- PINs are stored salted + hashed (SHA-256), never in plain text.
-- Staff sessions are short-lived HMAC-signed tokens (12h) signed with `SESSION_SECRET`.
+- PINs are stored salted and hashed with scrypt, never in plain text. A PIN
+  from before this (one round of SHA-256) still works and is re-hashed the
+  next time its owner signs in.
+- New and changed PINs are 6–8 digits. A shorter PIN set earlier keeps working;
+  its owner sees a note asking for a longer one. Change it under **Cashiers**.
+- Wrong PINs are counted: after 8 from one address, or 60 from everybody, in
+  ten minutes, no PIN is tried until the ten minutes are up (the answer is
+  `429` with `Retry-After`). A right PIN clears its address. Signing in from
+  the group hub does not use a PIN and is not affected.
+- Staff sessions are short-lived HMAC-signed tokens (12h). They are signed with
+  `SESSION_SECRET`, or, when that is not set, with a random secret the site
+  makes once and keeps with its data. There is no built-in secret.
+- Every page and every answer carries security headers (set in `netlify.toml`
+  and by the functions): HTTPS only, no showing inside another site's page, no
+  guessing of file types, and a Content-Security-Policy that lets scripts come
+  from this site alone. The QR-code library is kept in `public/assets/vendor`
+  for that reason.
+- CI (`.github/workflows/ci.yml`) runs the tests and `npm audit` on every push
+  and pull request, and once a week.
 - Guest tracking links use an unguessable random ID and expose only guest-safe fields (no internal logs, no other orders).
 - All staff/admin API routes require a valid session; sensitive actions require the specific permission. The one exception is the revenue report, which the `REPORTS_API_KEY` (if set) also opens, read-only.
 - Always set a strong `SESSION_SECRET` in production.
