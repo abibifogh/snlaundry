@@ -43,8 +43,8 @@ try {
   }
 
   section('What is waiting on the desk');
-  await api('POST', '/api/setup', { body: { hostelName: 'somewhere nice', adminName: 'Ama', adminPin: '1234' } });
-  const token = (await api('POST', '/api/auth/pin', { body: { pin: '1234' } })).body.token;
+  await api('POST', '/api/setup', { body: { hostelName: 'somewhere nice', adminName: 'Ama', adminPin: '123412' } });
+  const token = (await api('POST', '/api/auth/pin', { body: { pin: '123412' } })).body.token;
   {
     ok('nothing to begin with', (await ask(signDesk(SECRET))).body.items.length === 0);
     const made = (await api('POST', '/api/orders', { body: { guestName: 'Jon Gray', guestEmail: 'jon@guest.test', items: 12 } })).body;
