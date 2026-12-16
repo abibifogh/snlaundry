@@ -6,9 +6,9 @@
 // updates always show up when online. Only images/icons are cache-first. Bump
 // CACHE whenever you want to force old caches to be cleared.
 
-const CACHE = 'laundry-v25';
+const CACHE = 'laundry-v26';
 const CORE = [
-  '/app', '/app.html', '/assets/app.js', '/assets/brand.js', '/assets/guide.js', '/assets/linen.js', '/assets/linen-simple.js', '/assets/styles.css',
+  '/app', '/app.html', '/assets/app.js', '/assets/brand.js', '/assets/guide.js', '/assets/linen.js', '/assets/linen-simple.js', '/assets/vendor/qrcode.min.js', '/assets/styles.css',
   '/favicon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest',
 ];
 

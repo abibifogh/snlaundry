@@ -3,7 +3,7 @@
 
 import { readJSON, writeJSON, getCollection, saveCollection } from './store.js';
 import {
-  hashPin, verifyPin, signToken, defaultCashierPermissions, defaultLaundryPermissions, defaultHousekeepingPermissions, newId, can,
+  hashPin, verifyPin, isOldHash, signToken, defaultCashierPermissions, defaultLaundryPermissions, defaultHousekeepingPermissions, newId, can,
 } from './auth.js';
 
 const ROLES = ['admin', 'cashier', 'laundry', 'housekeeping'];
@@ -236,9 +236,15 @@ export async function authenticatePin(pin) {
   const cashiers = await getCollection(K_CASHIERS);
   const c = cashiers.find((x) => x.active && verifyPin(String(pin), x.salt, x.hash));
   if (!c) return null;
+  // A PIN kept the older, fast way is kept the slow way now that it is known.
+  if (isOldHash(c.hash)) {
+    Object.assign(c, hashPin(String(pin)));
+    await saveCollection(K_CASHIERS, cashiers);
+  }
   const user = publicCashier(c);
   const token = signToken({ id: c.id, name: c.name, role: c.role });
-  return { user, token };
+  // A PIN shorter than new ones must be still opens the door; the app asks for a longer one.
+  return { user, token, ...(String(pin).length < PIN_MIN_DIGITS ? { weakPin: true } : {}) };
 }
 
 export async function getCashierById(id) {
@@ -1510,8 +1516,13 @@ function publicOrder(o) {
   return rest;
 }
 
+// Signing in is by PIN alone, so a new PIN is six digits or more: with four,
+// one guess in a thousand opens somebody's till. PINs chosen before this keep
+// working until they are changed.
+export const PIN_MIN_DIGITS = 6;
 function validatePin(pin) {
-  if (!/^\d{4,8}$/.test(String(pin || ''))) throw httpError(400, 'PIN must be 4–8 digits');
+  const text = String(pin || '');
+  if (!/^\d+$/.test(text) || text.length < PIN_MIN_DIGITS || text.length > 8) throw httpError(400, `PIN must be ${PIN_MIN_DIGITS}–8 digits`);
 }
 function validEmail(e) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || ''));

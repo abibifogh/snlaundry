@@ -32,7 +32,7 @@ const GUIDE = {
       id: 'app',
       title: 'The app: signing in and your board',
       steps: [
-        'Open the laundry phone or tablet and enter **your own PIN** — 4 to 8 digits. Never use someone else\'s: the app records who did what, and your name goes on every order you touch.',
+        'Open the laundry phone or tablet and enter **your own PIN**. Never use someone else\'s: the app records who did what, and your name goes on every order you touch.',
         'You land on your **Queue**. It has two lists: **Start next** (reception has taken the bag; the most urgent is marked **Next up**) and **In the wash** (started, not yet marked ready). A line at the top says how many new orders are still waiting at reception. There is nothing for you to do with those yet.',
         'Each card shows the guest\'s name, room, number of items and loads, and the pickup time. That card is what you check the bag against.',
         'The big button on each card is the next step: [[Start cleaning]] or [[Mark ready]]. Tap anywhere else on a card to see its details. To report a delay, open the card, tap [[More]], then [[Report a delay]].',
