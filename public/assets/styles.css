@@ -817,3 +817,23 @@ kbd.ui { display: inline-block; font: inherit; font-size: .92em; font-weight: 60
 .cpreview .cbars i { display: block; height: 10px; border-radius: 5px; }
 .cpreview .cdots { display: flex; gap: 6px; }
 .cpreview .cdots i { width: 14px; height: 14px; border-radius: 50%; }
+
+/* ---- Linen sets (linen-sets.js) ---- */
+.ls-type-row { height: auto; white-space: normal; }
+.ls-type-row.on { border-color: var(--accent); background: var(--accent-soft); }
+.ls-type-row:disabled { opacity: 1; cursor: default; }
+.ls-type-row .ls-chk { width: 40px; height: 40px; border-radius: 12px; border: 2px solid var(--line-2); display: grid; place-items: center; font-size: 22px; font-weight: 700; color: var(--on-accent); }
+.ls-type-row.on .ls-chk { background: var(--accent); border-color: var(--accent); }
+.ls-type-row:disabled .ls-chk { border-style: dashed; }
+button.ls-slot { height: auto; color: var(--ink); font-weight: 400; white-space: normal; }
+button.ls-slot:hover { background: var(--hover-bg); }
+button.ls-room { height: auto; white-space: normal; }
+.ln-setroom { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-top: 12px; display: grid; gap: 10px; }
+.ln-setroom-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ln-setroom-h b { font-size: 17px; }
+.ln-setroom-f { display: flex; gap: 8px; flex-wrap: wrap; }
+.ln-step { display: flex; align-items: center; gap: 8px; }
+.ln-step b { min-width: 2ch; text-align: center; font-size: 18px; }
+.ln-settable td { vertical-align: middle; }
+.ln-setacts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ln-setroom .small { font-size: 13px; }

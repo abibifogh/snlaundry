@@ -183,6 +183,7 @@ window.lsTypePick = (code) => { lsTypeClose(); lsScan(code); };
 // How likely a piece is to be the one meant, on this screen (lower is likelier).
 function lsRank(p) {
   if (p.status === 'retired') return 9;
+  if (LS.screen === 'strip') return p.status === 'in_use' && p.set ? 0 : 7;
   if (LS.screen === 'bedscan') {
     if (lsOnPlace().some((x) => x.code === p.code)) return LS.off.includes(p.code) ? 8 : 0;
     if (LS.on.includes(p.code)) return 8;
@@ -190,7 +191,7 @@ function lsRank(p) {
     return 5;
   }
   if (LS.screen === 'cupscan') return LS.on.includes(p.code) ? 8 : p.status === 'clean' && p.loc !== LS.room ? (lsCupNeed()[p.typeId] ? 0 : 2) : 5;
-  if (LS.screen === 'fold') { const b = lsBatch(); return b && b.codes.includes(p.code) ? (LS.folded[p.code] ? 8 : 0) : 5; }
+  if (LS.screen === 'fold') { const b = lsBatch(); return b && lsFoldCodes(b).includes(p.code) ? (LS.folded[p.code] ? 8 : 0) : 5; }
   return p.status === 'washing' ? 5 : 1;
 }
 function lsSuggest(digits) {
@@ -213,6 +214,7 @@ function lsTypeList(digits) {
 function lsScan(raw) {
   if (typeof resetIdle === 'function') resetIdle(); // camera scans aren't taps; keep the session open
   const text = String(raw || '').trim();
+  if (typeof LS_SET_SCAN !== 'undefined' && LS_SET_SCAN[LS.screen]) return LS_SET_SCAN[LS.screen](text); // linen-sets.js
   const room = text.match(/^ROOM:(.+)$/i);
   if (room) return lsScanRoom(room[1].trim());
   const p = lnPiece(lnCode(text));
@@ -277,7 +279,8 @@ const LS_ON_SCAN = {
     const b = lsBatch();
     const name = lnTypeName(p.typeId);
     if (!b) return lsFlash(false, p.typeId, 'Nothing is in the wash', '');
-    if (!b.codes.includes(p.code)) {
+    if (!lsFoldCodes(b).includes(p.code)) {
+      if (p.set && p.status === 'washing') return lsFlash(false, p.typeId, 'This one is in a set', 'Put it away with its set at the room wardrobe.');
       if (p.status === 'washing') return lsFlash(false, p.typeId, 'From a later wash', 'Finish this wash first. Put it to one side.');
       if (p.status === 'soiled') return lsFlash(false, p.typeId, 'Not washed yet', 'This one is still in the dirty bin.');
       return lsFlash(false, p.typeId, 'Not from this wash', 'Put it to one side for the supervisor.');
@@ -306,8 +309,12 @@ function lsCupNeed() {
 }
 function lsCupHave(typeId) { return LN.doc.pieces.filter((p) => p.status === 'clean' && p.loc === LS.room && p.typeId === typeId).length; }
 // The wash to fold: the oldest one still out.
+// Pieces in a set are put away with their set (linen-sets.js), so folding only
+// counts the loose ones, and a wash of sets alone has nothing to fold.
+function lsFoldCodes(b) { return b ? b.codes.filter((c) => { const p = lnPiece(c); return !(p && p.set); }) : []; }
 function lsBatch() {
-  const list = LN.doc.batches.filter((b) => b.status === 'washing').sort((a, b) => String(a.sentAt).localeCompare(String(b.sentAt)));
+  const list = LN.doc.batches.filter((b) => b.status === 'washing' && lsFoldCodes(b).some((c) => lnPiece(c) && lnPiece(c).status === 'washing'))
+    .sort((a, b) => String(a.sentAt).localeCompare(String(b.sentAt)));
   return list[0] || null;
 }
 // Folding a big wash takes a while: keep the scans on this phone until it's finished.
@@ -349,7 +356,7 @@ window.lsWashAll = () => lsSend(async () => {
 });
 window.lsFinishFold = (sure) => {
   const b = lsBatch();
-  const left = b.codes.filter((c) => !LS.folded[c] && lnPiece(c) && lnPiece(c).status === 'washing');
+  const left = lsFoldCodes(b).filter((c) => !LS.folded[c] && lnPiece(c) && lnPiece(c).status === 'washing');
   if (left.length && !sure) return lsGo('foldask', { ask: left });
   const pick = (m) => Object.keys(LS.folded).filter((c) => LS.folded[c] === m && b.codes.includes(c));
   lsSend(async () => {
@@ -369,17 +376,19 @@ window.lsOpenFold = () => { lsLoadFold(); lsGo('fold', { mode: 'clean' }); };
 const lsTypeLink = '<button class="ls-link" onclick="lsType()">Type the number</button>';
 const LS_SCREENS = {
   home() {
-    const tiles = [];
-    if (can('linenUse')) {
-      const due = lnPlaces().filter(lnPlaceDue).length;
+    const tiles = typeof lsSetTiles === 'function' ? lsSetTiles() : []; // linen-sets.js: rooms that keep their linen in sets
+    const sets = tiles.length > 0;
+    const loose = LN.doc.rooms.filter((r) => !r.sets);
+    if (can('linenUse') && (!sets || loose.length)) {
+      const due = lnPlaces().filter((pl) => !pl.room.sets && lnPlaceDue(pl)).length;
       tiles.push(`<button class="ls-tile t-teal" onclick="lsGo('room')"><span class="ic">${LS_ICON.bed}</span><span>Change a bed<small>${due ? `${due} to do` : 'Sheets, pillowcases, towels'}</small></span></button>`);
       tiles.push(`<button class="ls-tile t-blue" onclick="lsGo('cuproom')"><span class="ic">${LS_ICON.cupboard}</span><span>Fill a cupboard<small>Clean linen into a room</small></span></button>`);
     }
     if (can('linenWash')) {
       const bin = LN.doc.pieces.filter((p) => p.status === 'soiled').length;
       const b = lsBatch();
-      tiles.push(`<button class="ls-tile t-blue" onclick="lsGo('wash')"><span class="ic">${LS_ICON.machine}</span><span>Wash the dirty bin<small>${bin} piece${bin === 1 ? '' : 's'} waiting</small></span></button>`);
-      tiles.push(`<button class="ls-tile t-teal" onclick="lsOpenFold()"><span class="ic">${LS_ICON.fold}</span><span>Fold clean linen<small>${b ? `${b.codes.length} pieces in the wash` : 'Nothing in the wash'}</small></span></button>`);
+      if (!sets) tiles.push(`<button class="ls-tile t-blue" onclick="lsGo('wash')"><span class="ic">${LS_ICON.machine}</span><span>Wash the dirty bin<small>${bin} piece${bin === 1 ? '' : 's'} waiting</small></span></button>`);
+      if (!sets || b) tiles.push(`<button class="ls-tile t-teal" onclick="lsOpenFold()"><span class="ic">${LS_ICON.fold}</span><span>Fold clean linen<small>${b ? `${lsFoldCodes(b).length} pieces in the wash` : 'Nothing in the wash'}</small></span></button>`);
     }
     if (can('linenUse') || can('linenWash')) tiles.push(`<button class="ls-tile t-red" onclick="lsGo('dmgscan')"><span class="ic">${LS_ICON.torn}</span><span>Something is damaged<small>Torn, stained, burnt</small></span></button>`);
     return { top: lsBar('', null), body: `<p class="ls-say">What are you doing?</p><div class="ls-tiles">${tiles.join('') || '<p>No linen jobs are set up for you. Ask the supervisor.</p>'}</div>` };
@@ -389,6 +398,7 @@ const LS_SCREENS = {
       top: lsBar('Which room?', 'lsHome()'),
       body: `${lsListen('Scan the card on the room door, or tap the room.')}
         <div class="ls-rooms">${LN.doc.rooms.map((r, i) => {
+          if (r.sets) return '';
           const pls = lnPlaces().filter((pl) => pl.room === r);
           const due = pls.filter(lnPlaceDue);
           const gone = pls.filter((pl) => lnPlaceDue(pl) === 'checkout').length;
@@ -450,7 +460,7 @@ const LS_SCREENS = {
     return {
       top: lsBar('Which cupboard?', 'lsHome()'),
       body: any ? `${lsListen('Scan the card in the cupboard, or tap the room.')}
-        <div class="ls-rooms">${LN.doc.rooms.map((r, i) => `<button class="ls-room" onclick="lsPickRoom(${i},true)" ${r.cupboard ? '' : 'disabled'}><span class="sw" style="background:${lsRoomColor(r.name)}"></span><b>${esc(r.name)}</b><span class="sub">${r.cupboard ? 'Cupboard' : 'No cupboard yet'}</span></button>`).join('')}</div>`
+        <div class="ls-rooms">${LN.doc.rooms.map((r, i) => r.sets ? '' : `<button class="ls-room" onclick="lsPickRoom(${i},true)" ${r.cupboard ? '' : 'disabled'}><span class="sw" style="background:${lsRoomColor(r.name)}"></span><b>${esc(r.name)}</b><span class="sub">${r.cupboard ? 'Cupboard' : 'No cupboard yet'}</span></button>`).join('')}</div>`
         : '<p class="ls-say">No room has a cupboard yet.</p><p class="ls-p">Clean linen stays in the storeroom for now.</p>',
 
     };
@@ -510,7 +520,7 @@ const LS_SCREENS = {
     const b = lsBatch();
     if (!b) return { top: lsBar('Fold and scan', 'lsHome()'), body: '<p class="ls-say">Nothing is in the wash.</p>', foot: '<button class="ls-big" onclick="lsHome()">Home</button>' };
     const by = {};
-    b.codes.forEach((c) => { const p = lnPiece(c); if (!p) return; by[p.typeId] = by[p.typeId] || { n: 0, done: 0 }; by[p.typeId].n++; if (LS.folded[c]) by[p.typeId].done++; });
+    lsFoldCodes(b).forEach((c) => { const p = lnPiece(c); if (!p || p.status !== 'washing') return; by[p.typeId] = by[p.typeId] || { n: 0, done: 0 }; by[p.typeId].n++; if (LS.folded[c]) by[p.typeId].done++; });
     const done = Object.keys(LS.folded).filter((c) => b.codes.includes(c)).length;
     return {
       top: lsBar('Fold and scan', 'lsHome()'),
