@@ -7,6 +7,7 @@ import { verifyToken, can, PERMISSIONS, isReportsKey, LINEN_PERMS, prepareSecret
 import { addressOf, takeTurn, clearAddress } from './lib/throttle.js';
 import * as L from './lib/logic.js';
 import * as Linen from './lib/linen.js';
+import { DESK_PATH, deskNeeds, verifyDesk } from './lib/desk-link.js';
 import { vapidPublicKey, addSubscription, removeSubscription, listDevices, updateSubscription, removeSubscriptionById } from './lib/push.js';
 
 const json = (status, body) => ({ status, body });
@@ -113,6 +114,16 @@ export async function handleRequest({ method, path, query = {}, body = {}, heade
         const o = await L.guestSendMessage(publicId, body.text);
         return json(200, guestView(o));
       }
+    }
+
+    // HIVE asking what is waiting on the front desk (see lib/desk-link.js).
+    // Not a signed-in person: a signed request from the staff app's server.
+    if (parts[0] === 'link' && parts[1] === 'desk' && m === 'POST') {
+      const secret = process.env.DESK_LINK_KEY || '';
+      if (!secret) return json(503, { error: 'The laundry is not linked to HIVE yet: DESK_LINK_KEY is not set.' });
+      const signed = verifyDesk(secret, { at: headers['x-desk-at'] || headers['X-Desk-At'], sig: headers['x-desk-sig'] || headers['X-Desk-Sig'], path: DESK_PATH });
+      if (!signed) return json(401, { error: 'That request was not signed by HIVE.' });
+      return json(200, { ok: true, items: deskNeeds(await L.listOrders(), await L.getSettings()) });
     }
 
     if (parts[0] === 'orders' && parts.length === 1 && m === 'POST') {
@@ -308,6 +319,12 @@ export async function handleRequest({ method, path, query = {}, body = {}, heade
       if (m === 'POST' && sub === 'move') { const u = await requirePerm(headers, 'linenUse'); return json(200, await Linen.moveClean(body, u)); }
       if (m === 'POST' && sub === 'count') { const u = await requirePerm(headers, 'linenUse'); return json(200, await Linen.stockCount(body, u)); }
       if (m === 'POST' && sub === 'found') { const u = await requireAnyPerm(headers, ['linenUse', 'linenWash']); return json(200, await Linen.markFound(body, u)); }
+      // Sets: a room's bed linen and towels kept together (see lib/linen.js).
+      if (m === 'POST' && sub === 'sets' && !parts[2]) { const u = await requirePerm(headers, 'linenManage'); return json(200, await Linen.saveRoomSets(body, u)); }
+      if (m === 'POST' && sub === 'sets' && parts[2] && parts[3] === 'fill') { const u = await requirePerm(headers, 'linenManage'); return json(201, await Linen.fillSet(parts[2], body, u)); }
+      if (m === 'POST' && sub === 'strip') { const u = await requirePerm(headers, 'linenUse'); return json(200, await Linen.stripRoom(body, u)); }
+      if (m === 'POST' && sub === 'take') { const u = await requirePerm(headers, 'linenUse'); return json(200, await Linen.takeSet(body, u)); }
+      if (m === 'POST' && sub === 'putaway') { const u = await requirePerm(headers, 'linenWash'); return json(200, await Linen.putAwaySet(body, u)); }
       if (m === 'POST' && sub === 'check-damaged') { const u = await requirePerm(headers, 'linenManage'); return json(200, await Linen.checkDamaged(body, u)); }
       if (m === 'POST' && sub === 'retire') {
         // Damage and wear: anyone who handles linen. Lost / charged: managers only.

@@ -10,6 +10,10 @@
 //   missing  — expected somewhere and not found; stays here until found or written off
 //   retired  — out of stock for good: damaged, worn out, lost or charged to a guest
 //
+// Rooms can also keep their linen in sets (see "Sets" below): one set is the
+// room's bed linen and towels together, every piece labelled with the room and
+// set number, and the room's wardrobe (its cupboard) holds the clean sets.
+//
 // The loop is clean → in_use → soiled → washing → clean. A piece only leaves it
 // through missing or retired, and every move is written to the log with who did
 // it, so the totals always add up and nothing disappears without a name on it.
@@ -55,10 +59,11 @@ export function defaultLinen() {
     },
     // checkoutAt on a bed: that guest left (dorms check out bed by bed); on the room: the whole room did.
     rooms: [], // { name, cupboard, beds: [{ id, label, size, state, changedAt, checkoutAt }], towels: {typeId: n}, towelsState, towelsChangedAt, checkoutAt }
-    pieces: [], // { code, typeId, status, loc, room, bed, washes, cost, supplier, addedAt, statusAt, batchId, missingFrom, retiredReason, note }
+    pieces: [], // { code, typeId, status, loc, room, bed, washes, cost, supplier, addedAt, statusAt, batchId, missingFrom, retiredReason, note, set }
+    sets: [], // { id, room, n, addedAt } — a room's bed linen and towels, kept together
     batches: [], // { id, number, sentAt, sentBy, codes, status, receivedAt, receivedBy, back, rewash, damaged, missing }
     log: [], // { id, at, by, role, action, detail, codes }
-    seq: { piece: 0, batch: 0 },
+    seq: { piece: 0, batch: 0, set: 0 },
   };
 }
 
@@ -178,12 +183,16 @@ export async function saveLinenSetup(patch = {}, actor) {
           alt,
           altOn: !!(alt && old.altOn),
           altAt: alt ? old.altAt || null : null,
+          sets: !!old.sets, // switched on under Linen → Sets
           towelsState: old.towelsState || 'stripped',
           towelsChangedAt: old.towelsChangedAt || null,
           checkoutAt: old.checkoutAt || null,
           _from: old.name || null,
         };
       });
+      // A room's sets go with it: remove them under Sets first.
+      const gone = (d.sets || []).find((x) => !next.some((r) => r._from === x.room));
+      if (gone) throw httpError(400, `${gone.room} still has linen sets. Remove them under Linen → Sets before removing the room.`);
       // Pieces in use on a bed that no longer exists, or clean in a cupboard that
       // was switched off, would be stranded — refuse rather than lose track.
       for (const p of d.pieces) {
@@ -205,6 +214,7 @@ export async function saveLinenSetup(patch = {}, actor) {
             if (p.room === r._from) p.room = r.name;
             if (p.loc === r._from) p.loc = r.name;
           });
+          (d.sets || []).forEach((x) => { if (x.room === r._from) x.room = r.name; });
         }
         delete r._from;
       }
@@ -362,6 +372,9 @@ export async function receiveBatch(id, { back = [], rewash = [], damaged = [], l
     batch.codes.forEach((c) => {
       const p = d.pieces.find((x) => x.code === c);
       if (!p || p.status !== 'washing' || p.batchId !== batch.id) return; // already found/moved some other way
+      // A piece in a set is put away with its set, at the room's wardrobe; not
+      // scanning it at the fold doesn't make it missing.
+      if (p.set && !all.includes(c)) return;
       p.batchId = null;
       if (backC.includes(c)) { p.washes += 1; setStatus(p, 'clean', at); p.loc = loc; }
       else if (rewashC.includes(c)) { p.washes += 1; setStatus(p, 'soiled', at); }
@@ -491,6 +504,211 @@ export async function stockCount({ loc, codes, note = '' } = {}, actor) {
     return { counted: seen.length, moved: moved.length, found: found.length, corrected: corrected.length, missing: notFound.map((p) => p.code) };
   });
 }
+
+// ------------------------------------------------------------------- sets ---
+// A set is one room's bed linen and towels, kept together: every piece in it
+// carries a label with the room, the set number and the set's QR code, so a
+// scan of any one piece means the whole set. Clean sets wait in the room's
+// wardrobe (its linen cupboard). The flow is:
+//
+//   take    — scan the wardrobe, take a whole set (or towels only) into the room
+//   strip   — scan any dirty piece: everything in the room (or just its towels)
+//             goes to laundry's "to clean" list; whatever isn't there is missing
+//   wash    — laundry starts cleaning (the usual wash batch)
+//   putAway — scan the wardrobe, put the clean set (or part of it) back
+//
+// Pieces keep their own codes, statuses and wash counts underneath, so stock,
+// losses and reports work the same for rooms with sets and rooms without.
+
+// What one set holds: every bed in the room as it's normally booked (not a sofa
+// bed), plus the room's towels.
+export function setContents(d, room) {
+  const r = typeof room === 'string' ? d.rooms.find((x) => x.name === room) : room;
+  const need = {};
+  if (!r) return need;
+  r.beds.filter((b) => !b.altOnly).forEach((b) => Object.entries(d.bedSets[b.size] || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; }));
+  Object.entries(r.towels || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; });
+  return need;
+}
+
+// Turn sets on for a room and say how many it keeps. Sets are only added or
+// taken away at the end, and only a set with nothing in the room or the wash
+// can go; its pieces stay in stock as loose pieces.
+export async function saveRoomSets({ room, count } = {}, actor) {
+  return mutate((d) => {
+    const r = d.rooms.find((x) => x.name === room);
+    if (!r) throw httpError(404, 'Room not found.');
+    const want = clampInt(count, 0, 12, 0);
+    if (want && !Object.keys(setContents(d, r)).length) throw httpError(400, `${room} has no beds or towels set up yet. Add them under Setup first.`);
+    d.sets = d.sets || [];
+    const mine = d.sets.filter((x) => x.room === room).sort((a, b) => a.n - b.n);
+    const added = [], removed = [];
+    for (let n = mine.length + 1; n <= want; n++) {
+      d.seq.set = (d.seq.set || 0) + 1;
+      const s = { id: 'S' + String(d.seq.set).padStart(4, '0'), room, n, addedAt: nowIso() };
+      d.sets.push(s); added.push(s);
+    }
+    for (const s of mine.slice(want).reverse()) {
+      const busy = d.pieces.find((p) => p.set === s.id && ['in_use', 'soiled', 'washing'].includes(p.status));
+      if (busy) throw httpError(400, `${room} set ${s.n} is ${statusWord(busy)}. Remove it once it's back in the wardrobe.`);
+      d.pieces.forEach((p) => { if (p.set === s.id) p.set = null; });
+      d.sets = d.sets.filter((x) => x.id !== s.id); removed.push(s);
+    }
+    r.sets = want > 0;
+    if (want) r.cupboard = true; // the wardrobe is the room's linen cupboard
+    if (added.length || removed.length) addLog(d, actor, `${room} sets`, `${want} set${want === 1 ? '' : 's'}${added.length ? ` · ${added.length} added` : ''}${removed.length ? ` · ${removed.length} removed` : ''}`);
+    return { ok: true, sets: d.sets.filter((x) => x.room === room) };
+  });
+}
+
+// Fill a set up to what it should hold: with new pieces (made here, ready to
+// label) or with clean pieces already in stock (scanned). Either way the set's
+// pieces go clean into the room's wardrobe, and the codes come back to print.
+export async function fillSet(id, { codes = null } = {}, actor) {
+  return mutate((d) => {
+    const s = setOr404(d, id);
+    const short = setShort(d, s);
+    const at = nowIso();
+    const out = [];
+    if (Array.isArray(codes)) {
+      const list = codesOf(codes);
+      if (!list.length) throw httpError(400, 'Scan the pieces going into the set.');
+      for (const c of list) {
+        const p = pieceOr404(d, c);
+        if (p.set === s.id) throw httpError(400, `${c} is already in this set.`);
+        if (p.status !== 'clean') throw httpError(400, `${c} is ${statusWord(p)}. Only clean pieces can go into a set.`);
+        if (!short[p.typeId]) throw httpError(400, `${setName(d, s)} has all its ${lnTypeLower(d, p.typeId)}s.`);
+        short[p.typeId]--;
+        p.set = s.id; p.loc = s.room; p.statusAt = at;
+        out.push(c);
+      }
+      addLog(d, actor, `Filled ${setName(d, s)}`, `${out.length} piece(s) from stock`, out);
+    } else {
+      for (const [typeId, n] of Object.entries(short)) {
+        const t = d.types.find((x) => x.id === typeId);
+        for (let i = 0; i < n; i++) {
+          d.seq.piece += 1;
+          const code = 'L' + String(d.seq.piece).padStart(5, '0');
+          d.pieces.push({
+            code, typeId, status: 'clean', loc: s.room, room: null, bed: null, washes: 0,
+            cost: t ? t.cost : 0, supplier: '', addedAt: at, statusAt: at,
+            batchId: null, missingFrom: null, retiredReason: null, note: '', set: s.id,
+          });
+          out.push(code);
+        }
+      }
+      if (!out.length) throw httpError(400, `${setName(d, s)} is already full.`);
+      addLog(d, actor, `Filled ${setName(d, s)}`, `${out.length} new piece(s)`, out);
+    }
+    return { codes: out };
+  });
+}
+
+// Strip a room: everything recorded in it (part "all") or just its towels
+// (part "towels") goes to the dirty bin. Codes in `missing` weren't there.
+export async function stripRoom({ room, part = 'all', missing = [] } = {}, actor) {
+  return mutate((d) => {
+    const r = d.rooms.find((x) => x.name === room);
+    if (!r) throw httpError(404, 'Room not found.');
+    if (!['all', 'towels'].includes(part)) throw httpError(400, 'Strip the whole set or the towels only.');
+    const inRoom = d.pieces.filter((p) => p.status === 'in_use' && p.room === room && (part === 'all' || !p.bed));
+    if (!inRoom.length) throw httpError(400, part === 'all' ? `Nothing is recorded in ${room}. Take a clean set from the wardrobe.` : `No towels are recorded in ${room}.`);
+    const miss = codesOf(missing);
+    for (const c of miss) if (!inRoom.some((p) => p.code === c)) throw httpError(400, `${c} isn't recorded in ${room}.`);
+    const at = nowIso();
+    const off = [];
+    inRoom.forEach((p) => {
+      if (miss.includes(p.code)) { setStatus(p, 'missing', at); p.missingFrom = `Not there when ${room} was stripped${p.set ? ` (${setName(d, d.sets.find((x) => x.id === p.set))})` : ''}`; }
+      else { setStatus(p, 'soiled', at); off.push(p.code); }
+    });
+    if (part === 'all') r.beds.forEach((b) => { b.state = 'stripped'; b.checkoutAt = null; });
+    r.towelsState = 'stripped';
+    addLog(d, actor, part === 'all' ? `Stripped ${room}` : `${room} towels off`, `${off.length} to clean${miss.length ? `, ${miss.length} not there` : ''}`, [...off, ...miss]);
+    return { ok: true, off, missing: miss };
+  });
+}
+
+// Take a clean set from the wardrobe into its room: the whole set, or only its
+// towels (on a towel day, or when the set's own towels are still in the wash).
+export async function takeSet({ set, part = 'all' } = {}, actor) {
+  return mutate((d) => {
+    const s = setOr404(d, set);
+    const r = d.rooms.find((x) => x.name === s.room);
+    if (!['all', 'towels'].includes(part)) throw httpError(400, 'Take the whole set or the towels only.');
+    const mine = d.pieces.filter((p) => p.set === s.id && (part === 'all' || isBath(d, p)));
+    const clean = mine.filter((p) => p.status === 'clean');
+    if (!clean.length || (part === 'all' && mine.some((p) => ['in_use', 'soiled', 'washing'].includes(p.status)))) {
+      throw httpError(400, `${setName(d, s)}${part === 'towels' ? ' towels' : ''} ${clean.length ? "isn't all here" : "isn't in the wardrobe"}. Choose another.`);
+    }
+    const still = d.pieces.filter((p) => p.status === 'in_use' && p.room === s.room && (part === 'all' || !p.bed) && (part === 'all' || isBath(d, p)));
+    if (still.length) throw httpError(400, part === 'all' ? `${s.room} hasn't been stripped yet. Scan any dirty piece first.` : `Towels are still recorded in ${s.room}. Collect them first.`);
+    const at = nowIso();
+    // Bed linen goes onto the beds bed by bed, as each size takes it; towels go to the room.
+    const left = clean.filter((p) => !isBath(d, p));
+    const beds = r.beds.filter((b) => !b.altOnly);
+    for (const b of beds) {
+      for (const [typeId, n] of Object.entries(d.bedSets[b.size] || {})) {
+        for (let i = 0; i < n; i++) {
+          const k = left.findIndex((p) => p.typeId === typeId);
+          if (k < 0) break;
+          const [p] = left.splice(k, 1);
+          setStatus(p, 'in_use', at); p.room = s.room; p.bed = b.id;
+        }
+      }
+    }
+    left.forEach((p) => { setStatus(p, 'in_use', at); p.room = s.room; p.bed = beds[0] ? beds[0].id : null; });
+    clean.filter((p) => isBath(d, p)).forEach((p) => { setStatus(p, 'in_use', at); p.room = s.room; p.bed = null; });
+    if (part === 'all') beds.forEach((b) => { b.state = 'made'; b.changedAt = at; b.checkoutAt = null; });
+    if (clean.some((p) => isBath(d, p))) { r.towelsState = 'made'; r.towelsChangedAt = at; }
+    if (r.checkoutAt && placesOf(r).every((pl) => pl.changedAt && pl.changedAt >= r.checkoutAt)) r.checkoutAt = null;
+    const short = mine.length - clean.length;
+    addLog(d, actor, part === 'all' ? `${setName(d, s)} into the room` : `${setName(d, s)} towels into the room`, `${clean.length} piece(s)${short ? `, ${short} short` : ''}`, clean.map((p) => p.code));
+    return { ok: true, codes: clean.map((p) => p.code), short: setShortList(d, s) };
+  });
+}
+
+// Laundry puts a clean set (or the part of it that was washed) back in its
+// room's wardrobe. Each piece counts one more wash.
+export async function putAwaySet({ set, part = 'all' } = {}, actor) {
+  return mutate((d) => {
+    const s = setOr404(d, set);
+    if (!['all', 'linen', 'towels'].includes(part)) throw httpError(400, 'Put away the whole set, its bed linen or its towels.');
+    const list = d.pieces.filter((p) => p.set === s.id && p.status === 'washing' && (part === 'all' || (part === 'towels') === isBath(d, p)));
+    if (!list.length) throw httpError(400, `Nothing from ${setName(d, s)} is being cleaned.`);
+    const at = nowIso();
+    const batches = new Set(list.map((p) => p.batchId).filter(Boolean));
+    list.forEach((p) => { p.washes += 1; setStatus(p, 'clean', at); p.loc = s.room; });
+    // A wash batch is done once nothing in it is still being washed.
+    batches.forEach((bid) => {
+      const b = d.batches.find((x) => x.id === bid);
+      if (!b) return;
+      b.back = [...new Set([...(b.back || []), ...list.filter((p) => b.codes.includes(p.code)).map((p) => p.code)])];
+      if (b.status === 'washing' && !d.pieces.some((p) => p.status === 'washing' && p.batchId === bid)) {
+        Object.assign(b, { status: (b.missing || []).length ? 'short' : 'received', receivedAt: at, receivedBy: actorName(actor) });
+      }
+    });
+    const word = part === 'towels' ? ' towels' : part === 'linen' ? ' bed linen' : '';
+    addLog(d, actor, `${setName(d, s)}${word} into the wardrobe`, `${list.length} piece(s) clean`, list.map((p) => p.code));
+    return { ok: true, codes: list.map((p) => p.code), short: setShortList(d, s) };
+  });
+}
+
+function setOr404(d, id) {
+  const s = (d.sets || []).find((x) => x.id === String(id || '').trim().toUpperCase());
+  if (!s) throw httpError(404, 'No such set.');
+  return s;
+}
+function setName(d, s) { return s ? `${s.room} set ${s.n}` : 'set'; }
+function isBath(d, p) { const t = d.types.find((x) => x.id === p.typeId); return !!t && t.category === 'bath'; }
+function lnTypeLower(d, typeId) { const t = d.types.find((x) => x.id === typeId); return (t ? t.name : typeId).toLowerCase(); }
+// What a set still lacks, counting only pieces that are in it and not missing or out of stock.
+function setShort(d, s) {
+  const short = { ...setContents(d, s.room) };
+  d.pieces.forEach((p) => { if (p.set === s.id && !['missing', 'retired'].includes(p.status) && short[p.typeId]) short[p.typeId]--; });
+  Object.keys(short).forEach((k) => { if (short[k] <= 0) delete short[k]; });
+  return short;
+}
+function setShortList(d, s) { return Object.entries(setShort(d, s)).map(([typeId, n]) => ({ typeId, n })); }
 
 export async function pieceHistory(code) {
   const d = await getLinen();

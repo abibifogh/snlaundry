@@ -39,6 +39,7 @@ const LN_SUBS = [
   { id: 'wash', label: 'Wash', show: () => can('linenWash') || can('linenManage') },
   { id: 'stock', label: 'Storeroom & cupboards', show: () => can('linenUse') || can('linenManage') },
   { id: 'pieces', label: 'Pieces', show: () => true },
+  { id: 'sets', label: 'Sets', show: () => can('linenManage') },
   { id: 'reports', label: 'Losses & reorder', show: () => can('linenManage') },
   { id: 'activity', label: 'Activity', show: () => true },
   { id: 'setup', label: 'Setup', show: () => can('linenManage') },
@@ -62,7 +63,7 @@ async function renderLinen(view) {
   view.innerHTML = `<div class="ln-subnav">${group('Daily', LN_DAILY)}${group('Manage', subs.map((s) => s.id).filter((id) => !LN_DAILY.includes(id)))}</div><div id="lnView"></div>`;
   const v = $('#lnView');
   if (LN.sub === 'staff') return renderLinenSimple(v);
-  ({ overview: lnOverview, review: lnReview, rooms: lnRooms, wash: lnWash, stock: lnStock, pieces: lnPieces, reports: lnReports, activity: lnActivity, setup: lnSetup })[LN.sub](v);
+  ({ overview: lnOverview, review: lnReview, rooms: lnRooms, wash: lnWash, stock: lnStock, sets: lnSetsTab, pieces: lnPieces, reports: lnReports, activity: lnActivity, setup: lnSetup })[LN.sub](v);
 }
 // Coming into Setup starts a fresh draft; re-drawing Setup keeps the edits.
 window.lnGo = (sub) => { if (sub === 'setup' && LN.sub !== 'setup') LN.draft = null; LN.sub = sub; renderLinen($('#view')).catch((e) => lnErr(e)); };

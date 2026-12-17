@@ -72,6 +72,10 @@ Runs entirely on **GitHub + Netlify**. No separate database server:
 - **Wash batches**: send the soiled bin, then scan each piece back as *back clean*, *re-wash* or *damaged*. Anything not scanned is marked missing against that batch. Batches still out after 24 h are flagged.
 - **Counts**: scan everything clean in the storeroom or a cupboard; unscanned pieces become missing (with a note), scanned pieces are recorded there.
 - **Losses & reorder** (admins): missing now, lost/charged and damaged/worn by period and their cost, where losses happen, a priced **reorder list** that brings every item back to **3 sets per bed and bathroom** (admin-set) and replaces pieces near the end of their wash life. CSV export of every piece.
+- **Linen sets** (Linen → *Sets*, admins): a room can keep its linen in sets, each set being the room's bed linen **and towels** together, as many sets per room as wanted. Fill a set with new pieces (*Make new*) or with labelled stock (*From stock*), then print **set labels**: the room name, *Set 1*, the piece's place in the set (*Pillowcase 2 of 2*) and the set's QR, shared by every piece in the set (it also carries the piece's own code, so the older screens still read it). Each room's linen cupboard becomes its **wardrobe**, with a printed **wardrobe tag**.
+  - **Housekeeping, 2 scans a room**: *Strip a room* → scan any one dirty piece → *Whole set* or *Towels only* → a picture pop-up of what is in the room; tap anything not there (it is marked missing with the room, set and who stripped it). *Take clean linen* → scan the wardrobe tag → *Taking a whole set* or *Taking towels only* → tap the set. On a towel day, if the set's own towels are still in the wash, another set's towels are used; the sets come back together at the next full strip.
+  - **Laundry, no scan to receive**: whatever is stripped appears on *Linen to clean* by itself (who stripped it, anything not there). Tap what goes into the machine → *Start cleaning*. When it is clean, sort pieces by the set number on their labels, scan the room's wardrobe → *Adding clean linen* → tap the set (or its towels / bed linen). Each piece counts one more wash.
+  - Pieces in a set are still tracked one by one underneath (stock, losses, wash counts, reorder). Rooms without sets (e.g. dorms) keep the piece-by-piece screens; folding a wash leaves set pieces to be put away by set.
 - **Simple staff screens** for the Housekeeping and Laundry roles: big picture buttons (*Change a bed*, *Fill a cupboard*, *Wash the dirty bin*, *Fold clean linen*, *Something is damaged*) and scan-only steps. The phone works out what each scan means, flashes the whole screen green (beep) or orange (buzz) with the item's picture, and fills picture slots as pieces are scanned. No typing: damage is a picture choice, and a missing piece is one picture question. A *Listen* button reads each step aloud. The camera runs inside the screen (QR reader bundled, so it works on iPhones and slow connections); a handheld scanner works too. Admins can open the same screens under *Staff screens*.
 - **Needs checking** (admins / *linenManage*): missing pieces and damage reported by staff land in one list — settle each with *Found*, *Lost*, *Charge guest*, or for damage *Still usable* / *Out of stock*. Staff never have to decide.
 - **Room door cards**: Setup → *Print room door cards* prints a QR card per room (four per A4) with the logo from Settings, the room name on the cream ribbon and a brown QR; scanning it opens that room on the staff screens.
@@ -122,6 +126,14 @@ Two more, only if this site is joined to the group hub — see
 |-----|-------|
 | `INSIGHT_SSO_URL` | `https://insight.niceoperation.com/api/sso/redeem` |
 | `INSIGHT_SSO_SECRET` | The same value Insight holds as `SSO_SECRET_LAUNDRY` |
+
+And one more, only if HIVE's Reception screen should show what the laundry has
+waiting on the front desk — see **Letting HIVE ask what is waiting on the front
+desk** below:
+
+| Key | Value |
+|-----|-------|
+| `DESK_LINK_KEY` | A long random value, also typed into HIVE under Reception → Setup |
 
 Then **Deploys → Trigger deploy → Deploy site** so the variables take effect.
 
@@ -207,6 +219,41 @@ working as soon as Netlify redeploys.
 
 ---
 
+## Letting HIVE ask what is waiting on the front desk
+
+Receptionists work from **Reception** in HIVE (`staff.niceoperation.com/reception`).
+That screen lists the laundry orders that need them, and HIVE will not let a
+shift be closed while one does. HIVE asks this site for the list, server to
+server, each time the screen is drawn and again when a till is closed.
+
+What holds a shift open is only ever something the receptionist can do there
+and then:
+
+- a **new order** waiting to be accepted;
+- with **Payment up front** switched on, an accepted order **not yet paid**;
+- a **guest's message** nobody has answered.
+
+An order that is ready and has sat uncollected longer than the "ready too long"
+setting is listed as well, and holds nothing up: the guest may simply be out.
+
+What is sent is an order's number, the guest's name and room, and one line
+saying what is needed. No prices, no message text, no email addresses.
+
+1. Generate a key:
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
+2. In Netlify → **Site configuration → Environment variables**, add
+   `DESK_LINK_KEY` with that value. Redeploy so it takes effect.
+3. In HIVE, open **Reception → Setup**. Type this site's address under
+   **Laundry app address**, paste the *same* value under **Shared key**, save,
+   and press **Test**. It should say how many orders are waiting.
+
+The key opens `POST /api/link/desk` and nothing else. Every request is signed
+with it and refused if it is more than five minutes old. With no key set here,
+the address answers 503 and HIVE says the laundry is not connected; nothing in
+HIVE is held up by that.
+
+---
+
 ## Email
 
 The app auto-selects a backend: **Gmail SMTP** if `GMAIL_USER` + `GMAIL_APP_PASSWORD` are set, otherwise **Resend** if `RESEND_API_KEY` is set, otherwise **dry-run** (logged only — handy for local testing).
@@ -268,7 +315,9 @@ npm test                 # backend/logic tests (order lifecycle, pricing, auth,
                          # permissions, reporting, messaging, stuck-order alerts,
                          # and the group-hub sign-in hand-off)
 node test/sso.mjs        # just the hand-off
+node test/desk-link.mjs  # what HIVE's Reception screen is told is waiting on the desk
 node test/linen.mjs      # bed linen & towels
+node test/linen-sets.mjs # linen sets: strip, take, towels only, put away
 node test/security.mjs   # the door: session secret, PINs, wrong-PIN limit, headers
 node test/dom-smoke.mjs  # browser smoke test (needs: npm i jsdom) — boots the real
                          # HTML/JS and drives the UI
