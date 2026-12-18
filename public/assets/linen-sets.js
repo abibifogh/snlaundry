@@ -160,6 +160,7 @@ function lnSetsTab(v) {
   v.innerHTML = `<div class="card">
     <h3 style="margin-top:0">Linen sets</h3>
     <p class="hint">A set is one room's bed linen and towels together. Every piece is labelled with the room, its set number and the set's QR code, and the room's wardrobe gets a tag. Housekeeping then scans any one dirty piece to strip the room (or just its towels), and the wardrobe to take a clean set. Laundry needs no scan to receive: what is stripped goes straight onto its list. Rooms without sets keep working piece by piece.</p>
+    <div class="ln-sroom-f" style="margin-bottom:4px"><button class="small" onclick="lnDownloadLabels()">⬇ Download all labels (PDF)</button>${rooms.some((r) => r.sets) ? '<button class="small secondary" onclick="lnDownloadWardrobeTags()">⬇ Download all wardrobe tags (PDF)</button>' : ''}</div>
     ${LN.setMsg ? `<div class="notice info">${LN.setMsg}</div>` : ''}
     ${rooms.length ? rooms.map((r, i) => {
       const sets = lnRoomSets(r.name);
@@ -441,3 +442,135 @@ function lsSetTiles() {
   }
   return out;
 }
+
+// ------------------------------------------------------------ PDF downloads ---
+// One file with every label, or every wardrobe tag, to keep or send to a label
+// printer. Built in the browser with jsPDF and the Prata font (both bundled in
+// /assets/vendor, loaded the first time they're needed); text is Helvetica.
+let _lnPdf = null;
+function lnLoadPdf() {
+  if (_lnPdf) return _lnPdf;
+  _lnPdf = (async () => {
+    if (!window.jspdf) {
+      await new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = '/assets/vendor/jspdf.umd.min.js';
+        s.onload = res; s.onerror = () => rej(new Error("Couldn't load the PDF maker. Check the connection and try again."));
+        document.head.appendChild(s);
+      });
+    }
+    const buf = await (await fetch('/assets/vendor/Prata-Regular.ttf')).arrayBuffer();
+    let bin = ''; const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  })().catch((e) => { _lnPdf = null; throw e; });
+  return _lnPdf;
+}
+async function lnNewPdf() {
+  const prata = await lnLoadPdf();
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+  doc.addFileToVFS('Prata-Regular.ttf', prata);
+  doc.addFont('Prata-Regular.ttf', 'Prata', 'normal');
+  return doc;
+}
+function lnPdfFit(doc, text, maxW) {
+  let t = String(text || '');
+  if (doc.getTextWidth(t) <= maxW) return t;
+  while (t.length > 1 && doc.getTextWidth(t + '...') > maxW) t = t.slice(0, -1);
+  return t.trimEnd() + '...';
+}
+function lnTypeOrder(p) { const i = LN.doc.types.findIndex((t) => t.id === p.typeId); return (lnBath(p) ? 1000 : 0) + (i < 0 ? 999 : i); }
+function lnToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+// Every label, set pieces first (room by room, set by set), then loose pieces.
+function lnAllLabelCodes() {
+  const live = LN.doc.pieces.filter(lnLive);
+  const inSets = (LN.doc.sets || []).slice().sort((a, b) => lsRoomIdx(a.room) - lsRoomIdx(b.room) || a.n - b.n)
+    .flatMap((s) => lnSetPieces(s.id).sort((a, b) => lnTypeOrder(a) - lnTypeOrder(b) || a.code.localeCompare(b.code)).map((p) => p.code));
+  return [...inSets, ...live.filter((p) => !p.set || !lnSet(p.set)).map((p) => p.code)];
+}
+
+window.lnDownloadLabels = async (codes) => {
+  const list = (codes || lnAllLabelCodes()).map(lnPiece).filter(Boolean);
+  if (!list.length) return toast('No labels to download yet.');
+  toast(`Making ${list.length} label${list.length === 1 ? '' : 's'}…`);
+  let doc;
+  try { doc = await lnNewPdf(); } catch (e) { return toast(e.message); }
+  const b = LN_BRAND, name = state.settings?.hostelName || '';
+  const W = 62, H = 30, G = 4, M = 8, COLS = 3, ROWS = 8;
+  list.forEach((p, i) => {
+    const k = i % (COLS * ROWS);
+    if (i && !k) doc.addPage();
+    const x = M + (k % COLS) * (W + G), y = M + Math.floor(k / COLS) * (H + G);
+    const s = p.set ? lnSet(p.set) : null;
+    // card: the item's colour down the left edge, sandy cream behind
+    doc.setFillColor(lnColor(p.typeId)); doc.roundedRect(x, y, W, H, 2, 2, 'F');
+    doc.setFillColor(b.sandy); doc.roundedRect(x + 3, y, W - 3, H, 2, 2, 'F'); doc.rect(x + 3, y, 3, H, 'F');
+    doc.setDrawColor(b.rule); doc.setLineWidth(0.3); doc.roundedRect(x, y, W, H, 2, 2, 'S');
+    doc.setFillColor('#ffffff'); doc.rect(x + 5, y + 3.6, 22.8, 22.8, 'F');
+    doc.addImage(lnQr(s ? `SET:${s.id}/${p.code}` : p.code, 200), 'PNG', x + 5.4, y + 4, 22, 22);
+    const tx = x + 30, tw = W - 32;
+    let ty = y + 7;
+    if (s) {
+      doc.setFont('Prata', 'normal'); doc.setFontSize(11); doc.setTextColor(b.brown);
+      doc.text(lnPdfFit(doc, s.room, tw), tx, ty);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(b.ink);
+      doc.text(`Set ${s.n}`, tx, ty += 6.4);
+    } else {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.setTextColor(b.ink);
+      doc.text(`No. ${Number(p.code.slice(1))}`, tx, ty += 3);
+    }
+    doc.setFillColor(lnColor(p.typeId)); doc.roundedRect(tx, ty + 2.3, 2.6, 2.6, 0.5, 0.5, 'F');
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor('#323232');
+    doc.text(lnPdfFit(doc, s ? lnSetPieceName(p) : lnTypeName(p.typeId), tw - 4), tx + 3.8, ty += 4.6);
+    doc.setDrawColor(b.rule); doc.line(tx, y + H - 6, x + W - 3, y + H - 6);
+    const no = s ? `No. ${Number(p.code.slice(1))}` : p.code;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(b.grey);
+    const noW = doc.getTextWidth(no);
+    doc.text(no, x + W - 3, y + H - 2.6, { align: 'right' });
+    doc.setFont('Prata', 'normal'); doc.setFontSize(7.5); doc.setTextColor(b.brown);
+    doc.text(lnPdfFit(doc, name, x + W - 3 - noW - 1.5 - tx), tx, y + H - 2.6);
+  });
+  doc.save(`linen-labels-${lnToday()}.pdf`);
+};
+window.lnDownloadFiltered = () => lnDownloadLabels(lnFilteredCodes());
+
+window.lnDownloadWardrobeTags = async () => {
+  const rooms = LN.doc.rooms.filter((r) => r.sets);
+  if (!rooms.length) return toast('No room uses sets yet.');
+  toast(`Making ${rooms.length} wardrobe tag${rooms.length === 1 ? '' : 's'}…`);
+  let doc;
+  try { doc = await lnNewPdf(); } catch (e) { return toast(e.message); }
+  const b = LN_BRAND, name = state.settings?.hostelName || '', logo = state.settings?.logoDataUrl || '';
+  const fmt = (logo.match(/^data:image\/(png|jpe?g)/i) || [])[1];
+  let lp = null;
+  if (fmt) { try { lp = doc.getImageProperties(logo); } catch { lp = null; } }
+  const W = 94, H = 136, G = 6, M = 8;
+  rooms.forEach((r, i) => {
+    const k = i % 4;
+    if (i && !k) doc.addPage();
+    const x = M + (k % 2) * (W + G), y = M + Math.floor(k / 2) * (H + G), cx = x + W / 2;
+    doc.setDrawColor(b.rule); doc.setLineWidth(0.4); doc.setFillColor('#ffffff'); doc.roundedRect(x, y, W, H, 4, 4, 'FD');
+    if (lp) { // the logo as uploaded, never under 2.5 cm across
+      const sc = Math.min(30 / lp.width, 30 / lp.height), lw = lp.width * sc, lh = lp.height * sc;
+      doc.addImage(logo, fmt.toUpperCase().replace('JPG', 'JPEG'), cx - lw / 2, y + 6 + (30 - lh) / 2, lw, lh);
+    } else {
+      doc.setFont('Prata', 'normal'); doc.setFontSize(18); doc.setTextColor(b.brown);
+      doc.text(lnPdfFit(doc, name, W - 12), cx, y + 24, { align: 'center' });
+    }
+    // the cream ribbon with a notched end
+    doc.setFont('Prata', 'normal'); doc.setFontSize(24);
+    const room = lnPdfFit(doc, r.name, W * 0.92 - 26);
+    const rw = Math.min(W * 0.92, doc.getTextWidth(room) + 26), ry = y + 40, rh = 18;
+    doc.setFillColor(b.sandy);
+    doc.lines([[rw, 0], [-5, rh / 2], [5, rh / 2], [-rw, 0]], x, ry, [1, 1], 'F', true);
+    doc.setDrawColor(b.rule); doc.setLineWidth(0.5); doc.line(x, ry, x + rw, ry); doc.line(x, ry + rh, x + rw, ry + rh);
+    doc.setTextColor(b.ink); doc.text(room, x + 10, ry + 10);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(b.grey); doc.text('Linen wardrobe', x + 10, ry + 15.5);
+    doc.addImage(lnQr('WARD:' + r.name, 320), 'PNG', cx - 25, y + 62, 50, 50);
+    doc.setFontSize(10.5); doc.text('Scan to take a set, or to put one back', cx, y + 119, { align: 'center' });
+    doc.setDrawColor(b.sandy); doc.setLineWidth(0.4); doc.line(x + 8, y + 124, x + W - 8, y + 124);
+    doc.setFontSize(8); doc.text(`${lnRoomSets(r.name).length} sets`, x + 8, y + 129.5);
+    doc.setFont('Prata', 'normal'); doc.setFontSize(9); doc.setTextColor(b.brown); doc.text(lnPdfFit(doc, name, W / 2), x + W - 8, y + 129.5, { align: 'right' });
+  });
+  doc.save(`wardrobe-tags-${lnToday()}.pdf`);
+};
