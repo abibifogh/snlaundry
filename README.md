@@ -84,6 +84,7 @@ Runs entirely on **GitHub + Netlify**. No separate database server:
 - Each item type has a **colour**, used on its label stripe and its picture.
 - **Labels**: Setup → *Add new linen* creates the pieces and offers **Print labels** (QR + code + item), or print labels for any filtered list under *Pieces*. Use wash-proof labels.
 - **Roles & permissions**: new **Housekeeping** role (Linen and Guide only — no orders, chimes or shift prompts). New permissions *linenUse*, *linenWash* (laundry by default), *linenCheckout* (cashiers by default) and *linenManage* (admins).
+- **Reset linen** (Linen → Setup, admins only, type *RESET* to confirm): *Count everything back in clean* (every piece in stock becomes clean — set pieces in their wardrobe, the rest in the storeroom; missing pieces count as found, open washes close; codes and wash counts stay) or *Delete every piece and start again* (all pieces and washes deleted, numbering back to L00001). Rooms, items, bed sizes and sets are kept, every bed shows as not made, and the activity log keeps a line. Download a backup first.
 - Linen is included in **backup & restore**.
 
 ---

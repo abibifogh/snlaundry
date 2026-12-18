@@ -1137,8 +1137,33 @@ function lnSetup(v) {
           ${bathTypes.length && r.alt ? `<label>Towels when booked as ${esc(r.alt.name || 'the other way')}</label><div class="ln-towels">${bathTypes.map((t) => `<span><input type="number" min="0" max="20" value="${(r.alt.towels || {})[t.id] || 0}" oninput="lnSetQty(LN.draft.rooms[${ri}].alt,'towels','${t.id}',this.value)"> ${esc(t.name)}</span>`).join('')}</div>` : ''}
         </div>`).join('')}</div>
       <button class="small secondary" style="margin-top:10px" onclick="LN.draft.rooms.push({name:'',cupboard:false,beds:[{label:'Bed 1',size:lnDefaultSize()}],towels:{}});lnGo('setup')">+ Add room</button></div>
-    <div class="ln-savebar"><button class="secondary" onclick="LN.draft=null;lnGo('setup')">Undo changes</button><button onclick="lnSaveSetup()">Save setup</button></div>`;
+    <div class="ln-savebar"><button class="secondary" onclick="LN.draft=null;lnGo('setup')">Undo changes</button><button onclick="lnSaveSetup()">Save setup</button></div>
+    ${state.user?.role === 'admin' ? `<div class="card ln-reset"><h3 style="margin:0 0 6px">Reset linen</h3>
+      <p class="hint">Start the linen record again, for example after a trial or a full stock-take. Rooms, items, bed sizes and sets are kept.</p>
+      <button class="danger-quiet" onclick="lnOpenReset()">Reset linen…</button></div>` : ''}`;
 }
+
+// Reset (admins only): count everything back in clean, or delete every piece and start numbering again.
+window.lnOpenReset = (mode = 'clean') => {
+  const live = LN.doc.pieces.filter((p) => p.status !== 'retired').length;
+  const opt = (m, title, text) => `<label class="ln-reset-opt ${mode === m ? 'on' : ''}"><input type="radio" name="lnResetMode" value="${m}" ${mode === m ? 'checked' : ''} onchange="lnOpenReset('${m}')"><span><b>${title}</b><small>${text}</small></span></label>`;
+  openModal(`
+    <button class="ghost small close" onclick="closeModal()">✕</button>
+    <h3>Reset linen</h3><div id="rsMsg"></div>
+    ${opt('clean', 'Count everything back in clean', `All ${live} piece(s) in stock become clean: pieces in a set go to their room's wardrobe, the rest to the storeroom. Missing pieces count as found and open washes close. Codes, labels and wash counts stay.`)}
+    ${opt('all', 'Delete every piece and start again', `All ${LN.doc.pieces.length} piece(s) and their wash records are deleted, and numbering starts again at L00001. The labels on your linen will no longer work: you make new pieces and print new labels.`)}
+    <p class="hint">Every bed and bathroom shows as not made until housekeeping makes it up. This cannot be undone, so download a backup first.</p>
+    <button class="secondary small" onclick="downloadBackup()">⬇ Download backup</button>
+    <label style="margin-top:12px">Type RESET to confirm</label><input id="rsWord" autocomplete="off" autocapitalize="characters" placeholder="RESET">
+    <div class="ln-foot"><button class="secondary" onclick="closeModal()">Cancel</button><button class="danger" onclick="lnDoReset('${mode}')">${mode === 'all' ? 'Delete every piece' : 'Count everything back in'}</button></div>`);
+};
+window.lnDoReset = async (mode) => {
+  try {
+    const r = await api('POST', '/linen/reset', { mode, confirm: $('#rsWord').value });
+    closeModal(); LN.lastCodes = []; LN.draft = null; await lnReload();
+    notice($('#setupMsg'), 'ok', mode === 'all' ? 'Every piece was deleted. Add new linen to start again.' : `${r.pieces} piece(s) counted back in clean.`);
+  } catch (e) { notice($('#rsMsg'), 'err', e.message); }
+};
 window.lnToggleAlt = (ri, on) => {
   const r = LN.draft.rooms[ri];
   r.alt = on ? { mainName: 'Double', name: 'Triple', towels: { ...(r.towels || {}) } } : null;

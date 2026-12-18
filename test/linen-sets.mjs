@@ -157,6 +157,30 @@ try {
   ] } });
   d = await doc();
   ok('a rename carries the sets along', r.status === 200 && d.sets.every((s) => s.room === 'Volta River') && d.rooms[0].sets === true, JSON.stringify(r.body).slice(0, 200));
+
+  section('Admin resets the linen');
+  r = await api('POST', '/api/linen/reset', { headers: hk, body: { mode: 'clean', confirm: 'RESET' } });
+  ok('housekeeping cannot reset', r.status === 403);
+  r = await api('POST', '/api/linen/reset', { headers: A, body: { mode: 'clean', confirm: 'yes' } });
+  ok('the word RESET is needed', r.status === 400 && /RESET/.test(r.body.error));
+  d = await doc();
+  const before = d.pieces.filter((p) => p.status !== 'retired').length;
+  ok('something is in use or missing before the reset', d.pieces.some((p) => ['in_use', 'missing'].includes(p.status)));
+  r = await api('POST', '/api/linen/reset', { headers: A, body: { mode: 'clean', confirm: 'reset' } });
+  d = await doc();
+  ok('counting back in: every piece is clean, codes kept', r.status === 200 && r.body.pieces === before && d.pieces.every((p) => p.status === 'clean' || p.status === 'retired'), JSON.stringify(r.body));
+  ok('set pieces are in their wardrobe, loose ones in the storeroom', d.pieces.filter((p) => p.set).every((p) => p.loc === 'Volta River') && d.pieces.filter((p) => !p.set).every((p) => p.loc === 'store'));
+  ok('wash counts survive', d.pieces.some((p) => p.washes > 0));
+  ok('beds show as not made', d.rooms.every((x) => x.beds.every((b) => b.state === 'stripped' && !b.changedAt)));
+  r = await api('POST', '/api/linen/take', { headers: hk, body: { set: s1 } });
+  ok('and a set can be taken straight away', r.status === 200);
+  r = await api('POST', '/api/linen/reset', { headers: A, body: { mode: 'all', confirm: 'RESET' } });
+  d = await doc();
+  ok('starting again deletes every piece and wash', r.status === 200 && d.pieces.length === 0 && d.batches.length === 0);
+  ok('rooms, sets and items are kept', d.rooms.length === 2 && d.sets.length === 3 && d.types.length === 6);
+  r = await api('POST', `/api/linen/sets/${s1}/fill`, { headers: A, body: {} });
+  ok('numbering starts again at L00001', r.body.codes[0] === 'L00001', JSON.stringify(r.body));
+  ok('the log keeps a line about it', d.log.some((l) => l.action === 'Linen reset'));
 } catch (err) {
   fail++; out.push(`\n💥 ${err.stack || err}`);
 }
