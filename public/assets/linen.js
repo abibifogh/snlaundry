@@ -917,7 +917,7 @@ function lnPieces(v) {
   const shown = rows.slice(0, 300);
   v.innerHTML = `
     <div class="ln-head"><div><h2>Pieces</h2><p class="hint">Every labelled piece. Scan a label to see where it should be and everywhere it's been.</p></div>
-      ${can('linenManage') && rows.length ? `<button class="secondary small" onclick="lnPrintFiltered()">Print labels for these ${rows.length}</button>` : ''}</div>
+      ${can('linenManage') && rows.length ? `<button class="secondary small" onclick="lnPrintFiltered()">Print labels for these ${rows.length}</button><button class="secondary small" onclick="lnDownloadFiltered()">Download as PDF</button>` : ''}</div>
     <div class="card">${lnScanField('pcScan', 'Scan or type a code to look it up')}
       <div class="toolbar" style="margin-top:8px">
         <div><label>Status</label><select onchange="lnPF('status',this.value)"><option value="">Any</option>${Object.entries(LN_STATUS).map(([k, [l]]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${l} (${d.pieces.filter((p) => p.status === k).length})</option>`).join('')}</select></div>
@@ -934,10 +934,13 @@ function lnPieces(v) {
   });
 }
 window.lnPF = (k, v) => { LN.pieceFilter[k] = v; lnGo('pieces'); };
-window.lnPrintFiltered = () => {
+function lnFilteredCodes() {
   const f = LN.pieceFilter;
-  const codes = LN.doc.pieces.filter((p) => (!f.status || p.status === f.status) && (!f.type || p.typeId === f.type)
+  return LN.doc.pieces.filter((p) => (!f.status || p.status === f.status) && (!f.type || p.typeId === f.type)
     && (!f.loc || (p.status === 'clean' && p.loc === f.loc) || (p.status === 'in_use' && p.room === f.loc))).map((p) => p.code);
+}
+window.lnPrintFiltered = () => {
+  const codes = lnFilteredCodes();
   lnPrintLabels(codes);
 };
 window.lnOpenLookup = () => {
