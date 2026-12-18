@@ -828,12 +828,17 @@ kbd.ui { display: inline-block; font: inherit; font-size: .92em; font-weight: 60
 button.ls-slot { height: auto; color: var(--ink); font-weight: 400; white-space: normal; }
 button.ls-slot:hover { background: var(--hover-bg); }
 button.ls-room { height: auto; white-space: normal; }
-.ln-setroom { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-top: 12px; display: grid; gap: 10px; }
-.ln-setroom-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.ln-setroom-h b { font-size: 17px; }
-.ln-setroom-f { display: flex; gap: 8px; flex-wrap: wrap; }
+.ln-sroom { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-top: 12px; display: grid; gap: 10px; }
+.ln-sroom-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ln-sroom-h b { font-size: 17px; }
+.ln-sroom-f { display: flex; gap: 8px; flex-wrap: wrap; }
 .ln-step { display: flex; align-items: center; gap: 8px; }
 .ln-step b { min-width: 2ch; text-align: center; font-size: 18px; }
 .ln-settable td { vertical-align: middle; }
 .ln-setacts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.ln-setroom .small { font-size: 13px; }
+.ln-sroom .small { font-size: 13px; }
+.ln-reset-opt { display: flex; gap: 10px; align-items: flex-start; border: 2px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; cursor: pointer; font-weight: 400; }
+.ln-reset-opt.on { border-color: var(--bad-solid); background: var(--bad-bg); }
+.ln-reset-opt input { margin-top: 3px; }
+.ln-reset-opt b { display: block; }
+.ln-reset-opt small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }

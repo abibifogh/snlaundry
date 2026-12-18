@@ -319,6 +319,7 @@ export async function handleRequest({ method, path, query = {}, body = {}, heade
       if (m === 'POST' && sub === 'move') { const u = await requirePerm(headers, 'linenUse'); return json(200, await Linen.moveClean(body, u)); }
       if (m === 'POST' && sub === 'count') { const u = await requirePerm(headers, 'linenUse'); return json(200, await Linen.stockCount(body, u)); }
       if (m === 'POST' && sub === 'found') { const u = await requireAnyPerm(headers, ['linenUse', 'linenWash']); return json(200, await Linen.markFound(body, u)); }
+      if (m === 'POST' && sub === 'reset') { const u = await requireAdmin(headers); return json(200, await Linen.resetLinen(body, u)); }
       // Sets: a room's bed linen and towels kept together (see lib/linen.js).
       if (m === 'POST' && sub === 'sets' && !parts[2]) { const u = await requirePerm(headers, 'linenManage'); return json(200, await Linen.saveRoomSets(body, u)); }
       if (m === 'POST' && sub === 'sets' && parts[2] && parts[3] === 'fill') { const u = await requirePerm(headers, 'linenManage'); return json(201, await Linen.fillSet(parts[2], body, u)); }

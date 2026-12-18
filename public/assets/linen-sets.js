@@ -165,8 +165,8 @@ function lnSetsTab(v) {
       const sets = lnRoomSets(r.name);
       const size = lnSetSize(r.name);
       const what = Object.entries(lnSetContents(r.name)).map(([k, n]) => `${n} × ${esc(lnTypeName(k).toLowerCase())}`).join(', ');
-      return `<div class="ln-setroom">
-        <div class="ln-setroom-h"><div><b>${esc(r.name)}</b><div class="muted small">${size ? `${size} pieces a set: ${what}` : 'No beds or towels set up yet'}</div></div>
+      return `<div class="ln-sroom">
+        <div class="ln-sroom-h"><div><b>${esc(r.name)}</b><div class="muted small">${size ? `${size} pieces a set: ${what}` : 'No beds or towels set up yet'}</div></div>
           <div class="ln-step"><span class="muted small">Sets</span><button class="secondary small" onclick="lnSetCount(${i},-1)" ${sets.length ? '' : 'disabled'} aria-label="Fewer sets">−</button><b>${sets.length}</b><button class="secondary small" onclick="lnSetCount(${i},1)" ${size ? '' : 'disabled'} aria-label="More sets">+</button></div></div>
         ${sets.length ? `<div class="table-wrap"><table class="data ln-settable"><thead><tr><th>Set</th><th>Bed linen</th><th>Towels</th><th>Pieces</th><th></th></tr></thead><tbody>${sets.map((s) => {
           const ps = lnSetPieces(s.id);
@@ -175,7 +175,7 @@ function lnSetsTab(v) {
             <td>${have} of ${size}${have < size ? ' <span class="ln-tag ln-amber">Short</span>' : ''}</td>
             <td class="ln-setacts">${have < size ? `<button class="small" onclick="lnSetFill('${s.id}')">Make ${size - have} new</button><button class="secondary small" onclick="lnSetFromStock('${s.id}')">From stock</button>` : ''}${ps.length ? `<button class="secondary small" onclick="lnPrintSet('${s.id}')">Labels</button>` : ''}</td></tr>`;
         }).join('')}</tbody></table></div>
-        <div class="ln-setroom-f"><button class="secondary small" onclick="lnPrintRoomSetLabels(${i})">Print all ${esc(r.name)} labels</button><button class="secondary small" onclick="lnPrintWardrobeTags(${i})">Print wardrobe tag</button></div>` : ''}
+        <div class="ln-sroom-f"><button class="secondary small" onclick="lnPrintRoomSetLabels(${i})">Print all ${esc(r.name)} labels</button><button class="secondary small" onclick="lnPrintWardrobeTags(${i})">Print wardrobe tag</button></div>` : ''}
       </div>`;
     }).join('') : '<p class="muted">Add rooms under Setup first.</p>'}
   </div>`;

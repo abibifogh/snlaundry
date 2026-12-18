@@ -710,6 +710,45 @@ function setShort(d, s) {
 }
 function setShortList(d, s) { return Object.entries(setShort(d, s)).map(([typeId, n]) => ({ typeId, n })); }
 
+// ------------------------------------------------------------------ reset ---
+// Admin only, and only with the word RESET typed. Rooms, items, bed sizes and
+// sets are kept either way.
+//   clean — every piece still in stock is counted back in clean: set pieces in
+//           their room's wardrobe, the rest in the storeroom. Missing pieces
+//           count as found; open washes are closed. Codes and wash counts stay.
+//   all   — every piece is deleted and numbering starts again at L00001, ready
+//           for new labels. Washes go too; the activity log keeps one line.
+export async function resetLinen({ mode, confirm } = {}, actor) {
+  return mutate((d) => {
+    if (!['clean', 'all'].includes(mode)) throw httpError(400, 'Choose how to reset the linen.');
+    if (String(confirm || '').trim().toUpperCase() !== 'RESET') throw httpError(400, 'Type RESET to confirm.');
+    const at = nowIso();
+    const n = d.pieces.filter((p) => p.status !== 'retired').length;
+    const wardrobe = new Set((d.sets || []).map((s) => s.id));
+    if (mode === 'all') {
+      const was = d.pieces.length;
+      d.pieces = [];
+      d.batches = [];
+      d.seq.piece = 0; d.seq.batch = 0;
+      addLog(d, actor, 'Linen reset', `All ${was} piece(s) deleted. Numbering starts again at L00001.`);
+    } else {
+      d.pieces.forEach((p) => {
+        if (p.status === 'retired') return;
+        const set = p.set && wardrobe.has(p.set) ? d.sets.find((x) => x.id === p.set) : null;
+        setStatus(p, 'clean', at);
+        p.loc = set && d.rooms.some((r) => r.name === set.room && r.cupboard) ? set.room : 'store';
+      });
+      d.batches.forEach((b) => { if (b.status === 'washing') Object.assign(b, { status: 'received', receivedAt: at, receivedBy: actorName(actor) }); });
+      addLog(d, actor, 'Linen reset', `${n} piece(s) counted back in clean. Open washes closed.`);
+    }
+    d.rooms.forEach((r) => {
+      r.beds.forEach((b) => { b.state = 'stripped'; b.changedAt = null; b.checkoutAt = null; });
+      r.towelsState = 'stripped'; r.towelsChangedAt = null; r.checkoutAt = null;
+    });
+    return { ok: true, mode, pieces: mode === 'all' ? 0 : n };
+  });
+}
+
 export async function pieceHistory(code) {
   const d = await getLinen();
   const c = normCode(code);
