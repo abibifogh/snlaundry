@@ -27,11 +27,30 @@ function lnSetContents(room) {
   const r = LN.doc.rooms.find((x) => x.name === room);
   const need = {};
   if (!r) return need;
-  r.beds.filter((b) => !b.altOnly).forEach((b) => Object.entries(LN.doc.bedSets[b.size] || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; }));
-  Object.entries(r.towels || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; });
+  r.beds.forEach((b) => Object.entries(LN.doc.bedSets[b.size] || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; }));
+  const towels = { ...(r.towels || {}) };
+  Object.entries((r.alt && r.alt.towels) || {}).forEach(([k, n]) => { towels[k] = Math.max(towels[k] || 0, n); });
+  Object.entries(towels).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; });
   return need;
 }
 function lnSetSize(room) { return Object.values(lnSetContents(room)).reduce((a, b) => a + b, 0); }
+// What the room takes as it's booked now (the sofa bed and bigger towel set only as a Triple).
+function lnBookingNeed(room) {
+  const r = LN.doc.rooms.find((x) => x.name === room);
+  const need = {};
+  if (!r) return need;
+  r.beds.filter((b) => lnBedActive(r, b)).forEach((b) => Object.entries(LN.doc.bedSets[b.size] || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; }));
+  Object.entries(lnRoomTowels(r)).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; });
+  return need;
+}
+// How many pieces a made-up room still lacks for its booking (e.g. it became a Triple).
+function lnRoomLacks(room) {
+  const here = lnInRoom(room);
+  if (!here.length) return 0;
+  const left = lnBookingNeed(room);
+  here.forEach((p) => { if (left[p.typeId]) left[p.typeId]--; });
+  return Object.values(left).reduce((a, n) => a + Math.max(0, n), 0);
+}
 // "Pillowcase 2 of 2": its place among the set's pieces of that kind.
 function lnSetPieceName(p) {
   const name = lnTypeName(p.typeId);
@@ -167,7 +186,7 @@ function lnSetsTab(v) {
       const size = lnSetSize(r.name);
       const what = Object.entries(lnSetContents(r.name)).map(([k, n]) => `${n} × ${esc(lnTypeName(k).toLowerCase())}`).join(', ');
       return `<div class="ln-sroom">
-        <div class="ln-sroom-h"><div><b>${esc(r.name)}</b><div class="muted small">${size ? `${size} pieces a set: ${what}` : 'No beds or towels set up yet'}</div></div>
+        <div class="ln-sroom-h"><div><b>${esc(r.name)}</b><div class="muted small">${size ? `${size} pieces a set: ${what}` : 'No beds or towels set up yet'}</div>${r.alt && size ? `<div class="muted small">Enough for a ${esc(r.alt.name || 'bigger booking')}. Booked as a ${esc(r.alt.mainName || 'smaller room')}, the extra bed's linen and towels stay in the wardrobe.</div>` : ''}</div>
           <div class="ln-step"><span class="muted small">Sets</span><button class="secondary small" onclick="lnSetCount(${i},-1)" ${sets.length ? '' : 'disabled'} aria-label="Fewer sets">−</button><b>${sets.length}</b><button class="secondary small" onclick="lnSetCount(${i},1)" ${size ? '' : 'disabled'} aria-label="More sets">+</button></div></div>
         ${sets.length ? `<div class="table-wrap"><table class="data ln-settable"><thead><tr><th>Set</th><th>Bed linen</th><th>Towels</th><th>Pieces</th><th></th></tr></thead><tbody>${sets.map((s) => {
           const ps = lnSetPieces(s.id);
@@ -279,7 +298,7 @@ window.lsStrip = () => lsSend(async () => {
 window.lsTake = (id, part) => lsSend(async () => {
   const r = await api('POST', '/linen/take', { set: id, part });
   await lsReload();
-  lsGo('wardtaken', { picked: id, part, ask: (r.short || []).map((x) => x.typeId) });
+  lsGo('wardtaken', { picked: id, part, kept: r.kept || 0, ask: (r.short || []).map((x) => x.typeId) });
 });
 window.lsPutAway = (id, part) => lsSend(async () => {
   const r = await api('POST', '/linen/putaway', { set: id, part });
@@ -347,7 +366,7 @@ Object.assign(LS_SCREENS, {
     return {
       top: lsBar(`${LS.room} wardrobe`, "lsGo('ward')"),
       body: `<p class="ls-p">${lnRoomNow(LS.room)}</p><p class="ls-say">What are you doing?</p>`,
-      foot: `${can('linenUse') ? `<button class="ls-big" onclick="lsGo('wardtake')">Taking a whole set</button><button class="ls-big alt" onclick="lsGo('wardtowels')">Taking towels only</button>` : ''}${can('linenWash') ? `<button class="ls-big ${can('linenUse') ? 'alt' : ''}" onclick="lsGo('wardadd')">Adding clean linen</button>` : ''}`,
+      foot: `${can('linenUse') && lnRoomLacks(LS.room) ? `<button class="ls-big" onclick="lsGo('wardextra')">Making up the extra bed</button>` : ''}${can('linenUse') ? `<button class="ls-big ${lnRoomLacks(LS.room) ? 'alt' : ''}" onclick="lsGo('wardtake')">Taking a whole set</button><button class="ls-big alt" onclick="lsGo('wardtowels')">Taking towels only</button>` : ''}${can('linenWash') ? `<button class="ls-big ${can('linenUse') ? 'alt' : ''}" onclick="lsGo('wardadd')">Adding clean linen</button>` : ''}`,
     };
   },
   wardtake() {
@@ -373,13 +392,24 @@ Object.assign(LS_SCREENS, {
         : '<p class="ls-say">No clean towels in this wardrobe.</p><p class="ls-p">Tell the laundry.</p>'}`,
     };
   },
+  wardextra() {
+    const r = LN.doc.rooms.find((x) => x.name === LS.room);
+    const inUse = [...new Set(lnInRoom(LS.room).filter((p) => p.set).map((p) => p.set))];
+    const ready = lnRoomSets(LS.room).filter((s) => lnSetPieces(s.id).some((p) => p.status === 'clean')).sort((a, b) => inUse.includes(b.id) - inUse.includes(a.id) || a.n - b.n);
+    return {
+      top: lsBar('Extra bed', "lsGo('wardopts')"),
+      body: `<p class="ls-p">${esc(LS.room)} is booked as ${esc(lnBookedAs(r) || 'bigger')} now and needs ${lnRoomLacks(LS.room)} more piece${lnRoomLacks(LS.room) === 1 ? '' : 's'}.</p><p class="ls-say">Take them from which set?</p>
+        ${ready.length ? `<div class="ls-rooms">${ready.map((s) => `<button class="ls-room" onclick="lsTake('${s.id}','extra')"><span class="sw" style="background:${lsRoomColor(s.room)}"></span><b>Set ${s.n}</b><span class="${inUse.includes(s.id) ? 'flag' : 'sub'}">${inUse.includes(s.id) ? '● Same set as the bed' : 'In the wardrobe'}</span></button>`).join('')}</div>`
+          : '<p class="ls-p">Nothing clean in this wardrobe. Tell the laundry.</p>'}`,
+    };
+  },
   wardtaken() {
     const s = lnSet(LS.picked);
     const own = LS.part === 'towels' && !lnInRoom(LS.room).some((p) => !lnBath(p) && p.set === LS.picked);
     return {
       top: lsBar('', null),
-      body: `<div class="ls-done"><div class="ring">${LS_ICON.tick}</div><h3>${esc(LS.part === 'towels' ? `Set ${s.n} towels` : `Set ${s.n}`)} in ${esc(s.room)}</h3>
-        ${LS.ask.length ? `<p>This set is short: ${LS.ask.map((t) => esc(lnTypeName(t).toLowerCase())).join(', ')}. Laundry has been told.</p>` : own ? `<p>Borrowed from Set ${s.n}. Its bed linen stays in the wardrobe for now.</p>` : '<p>Make the room up.</p>'}</div>`,
+      body: `<div class="ls-done"><div class="ring">${LS_ICON.tick}</div><h3>${esc(LS.part === 'towels' ? `Set ${s.n} towels` : LS.part === 'extra' ? 'Extra bed and towels' : `Set ${s.n}`)} in ${esc(s.room)}</h3>
+        ${LS.ask.length ? `<p>This set is short: ${LS.ask.map((t) => esc(lnTypeName(t).toLowerCase())).join(', ')}. Laundry has been told.</p>` : own ? `<p>Borrowed from Set ${s.n}. Its bed linen stays in the wardrobe for now.</p>` : LS.kept ? `<p>Make the room up. The extra bed's linen and towels stay in the wardrobe.</p>` : '<p>Make the room up.</p>'}</div>`,
       foot: '<button class="ls-big" onclick="lsHome()">Home</button>',
     };
   },

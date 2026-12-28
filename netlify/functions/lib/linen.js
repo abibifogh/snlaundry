@@ -520,14 +520,17 @@ export async function stockCount({ loc, codes, note = '' } = {}, actor) {
 // Pieces keep their own codes, statuses and wash counts underneath, so stock,
 // losses and reports work the same for rooms with sets and rooms without.
 
-// What one set holds: every bed in the room as it's normally booked (not a sofa
-// bed), plus the room's towels.
+// What one set holds: enough for the room at its bigger booking. Every bed,
+// the extra (sofa) bed of a room that can be a Triple included, and the larger
+// of its two towel sets. Booked the smaller way, the extras wait in the wardrobe.
 export function setContents(d, room) {
   const r = typeof room === 'string' ? d.rooms.find((x) => x.name === room) : room;
   const need = {};
   if (!r) return need;
-  r.beds.filter((b) => !b.altOnly).forEach((b) => Object.entries(d.bedSets[b.size] || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; }));
-  Object.entries(r.towels || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; });
+  r.beds.forEach((b) => Object.entries(d.bedSets[b.size] || {}).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; }));
+  const towels = { ...(r.towels || {}) };
+  Object.entries((r.alt && r.alt.towels) || {}).forEach(([k, n]) => { towels[k] = Math.max(towels[k] || 0, n); });
+  Object.entries(towels).forEach(([k, n]) => { need[k] = (need[k] || 0) + n; });
   return need;
 }
 
@@ -630,41 +633,76 @@ export async function stripRoom({ room, part = 'all', missing = [] } = {}, actor
 
 // Take a clean set from the wardrobe into its room: the whole set, or only its
 // towels (on a towel day, or when the set's own towels are still in the wash).
+// Take a clean set from the wardrobe into its room. part:
+//   all    — the whole set, as the room is booked now: the extra bed and the
+//            bigger towel set only when it's booked the bigger way (Triple);
+//            what isn't needed stays clean in the wardrobe
+//   towels — only its towels (a towel day, or the set's own are in the wash)
+//   extra  — top up a room already made: the room was booked the bigger way
+//            after it was made, so the extra bed and towels come from the set
 export async function takeSet({ set, part = 'all' } = {}, actor) {
   return mutate((d) => {
     const s = setOr404(d, set);
     const r = d.rooms.find((x) => x.name === s.room);
-    if (!['all', 'towels'].includes(part)) throw httpError(400, 'Take the whole set or the towels only.');
-    const mine = d.pieces.filter((p) => p.set === s.id && (part === 'all' || isBath(d, p)));
-    const clean = mine.filter((p) => p.status === 'clean');
-    if (!clean.length || (part === 'all' && mine.some((p) => ['in_use', 'soiled', 'washing'].includes(p.status)))) {
-      throw httpError(400, `${setName(d, s)}${part === 'towels' ? ' towels' : ''} ${clean.length ? "isn't all here" : "isn't in the wardrobe"}. Choose another.`);
-    }
-    const still = d.pieces.filter((p) => p.status === 'in_use' && p.room === s.room && (part === 'all' || !p.bed) && (part === 'all' || isBath(d, p)));
-    if (still.length) throw httpError(400, part === 'all' ? `${s.room} hasn't been stripped yet. Scan any dirty piece first.` : `Towels are still recorded in ${s.room}. Collect them first.`);
+    if (!['all', 'towels', 'extra'].includes(part)) throw httpError(400, 'Take the whole set, the towels only, or what the extra bed needs.');
+    const need = bookingNeed(d, r);
+    const inRoom = d.pieces.filter((p) => p.status === 'in_use' && p.room === s.room);
+    const mine = d.pieces.filter((p) => p.set === s.id && (part !== 'towels' || isBath(d, p)));
+    const pool = mine.filter((p) => p.status === 'clean');
+    if (part === 'all' && mine.some((p) => ['in_use', 'soiled', 'washing'].includes(p.status))) throw httpError(400, `${setName(d, s)} isn't all here. Choose another.`);
+    if (!pool.length) throw httpError(400, `${setName(d, s)}${part === 'towels' ? ' towels' : ''} isn't in the wardrobe. Choose another.`);
+    if (part === 'all' && inRoom.length) throw httpError(400, `${s.room} hasn't been stripped yet. Scan any dirty piece first.`);
+    if (part === 'towels' && inRoom.some((p) => !p.bed && isBath(d, p))) throw httpError(400, `Towels are still recorded in ${s.room}. Collect them first.`);
+    if (part === 'extra' && !inRoom.length) throw httpError(400, `${s.room} isn't made up yet. Take a whole set.`);
+
+    // What each place still lacks, by item.
+    const lack = (want, have) => { const out = { ...want }; have.forEach((p) => { if (out[p.typeId]) out[p.typeId]--; }); return out; };
     const at = nowIso();
-    // Bed linen goes onto the beds bed by bed, as each size takes it; towels go to the room.
-    const left = clean.filter((p) => !isBath(d, p));
-    const beds = r.beds.filter((b) => !b.altOnly);
-    for (const b of beds) {
-      for (const [typeId, n] of Object.entries(d.bedSets[b.size] || {})) {
+    const placed = [], unmet = {};
+    const take = (want, bedId) => {
+      Object.entries(want).forEach(([typeId, n]) => {
         for (let i = 0; i < n; i++) {
-          const k = left.findIndex((p) => p.typeId === typeId);
-          if (k < 0) break;
-          const [p] = left.splice(k, 1);
-          setStatus(p, 'in_use', at); p.room = s.room; p.bed = b.id;
+          const k = pool.findIndex((p) => p.typeId === typeId);
+          if (k < 0) { unmet[typeId] = (unmet[typeId] || 0) + 1; continue; }
+          const [p] = pool.splice(k, 1);
+          setStatus(p, 'in_use', at); p.room = s.room; p.bed = bedId; placed.push(p);
         }
-      }
+      });
+    };
+    const madeBeds = [];
+    if (part !== 'towels') {
+      need.beds.forEach((b) => {
+        const want = lack(d.bedSets[b.size] || {}, part === 'extra' ? inRoom.filter((p) => p.bed === b.id) : []);
+        if (!Object.values(want).some((n) => n > 0)) return;
+        const before = placed.length;
+        take(want, b.id);
+        if (placed.length > before || part === 'all') madeBeds.push(b);
+      });
     }
-    left.forEach((p) => { setStatus(p, 'in_use', at); p.room = s.room; p.bed = beds[0] ? beds[0].id : null; });
-    clean.filter((p) => isBath(d, p)).forEach((p) => { setStatus(p, 'in_use', at); p.room = s.room; p.bed = null; });
-    if (part === 'all') beds.forEach((b) => { b.state = 'made'; b.changedAt = at; b.checkoutAt = null; });
-    if (clean.some((p) => isBath(d, p))) { r.towelsState = 'made'; r.towelsChangedAt = at; }
+    const towelsWant = lack(need.towels, part === 'extra' ? inRoom.filter((p) => !p.bed && isBath(d, p)) : []);
+    const before = placed.length;
+    take(towelsWant, null);
+    const towelsIn = placed.length > before;
+    if (part === 'extra' && !placed.length) {
+      throw httpError(400, Object.values(unmet).some((n) => n > 0) ? `${setName(d, s)} has none of what ${s.room} still needs. Choose another.` : `${s.room} has everything it needs as it's booked now.`);
+    }
+    madeBeds.forEach((b) => { b.state = 'made'; b.changedAt = at; b.checkoutAt = null; });
+    if (towelsIn) { r.towelsState = 'made'; r.towelsChangedAt = at; }
     if (r.checkoutAt && placesOf(r).every((pl) => pl.changedAt && pl.changedAt >= r.checkoutAt)) r.checkoutAt = null;
-    const short = mine.length - clean.length;
-    addLog(d, actor, part === 'all' ? `${setName(d, s)} into the room` : `${setName(d, s)} towels into the room`, `${clean.length} piece(s)${short ? `, ${short} short` : ''}`, clean.map((p) => p.code));
-    return { ok: true, codes: clean.map((p) => p.code), short: setShortList(d, s) };
+    const short = Object.entries(unmet).filter(([, n]) => n > 0).map(([typeId, n]) => ({ typeId, n }));
+    const word = { all: 'into the room', towels: 'towels into the room', extra: 'extra bed and towels into the room' }[part];
+    addLog(d, actor, `${setName(d, s)} ${word}`, `${placed.length} piece(s)${short.length ? `, ${short.reduce((a, x) => a + x.n, 0)} short` : ''}${pool.length && part === 'all' ? `, ${pool.length} stay in the wardrobe` : ''}`, placed.map((p) => p.code));
+    return { ok: true, codes: placed.map((p) => p.code), short, kept: pool.length };
   });
+}
+
+// What a room takes as it's booked now: the extra (sofa) bed and the bigger
+// towel set only when it's booked the bigger way.
+function bookingNeed(d, r) {
+  return {
+    beds: r.beds.filter((b) => !b.altOnly || r.altOn),
+    towels: r.altOn && r.alt ? r.alt.towels || {} : r.towels || {},
+  };
 }
 
 // Laundry puts a clean set (or the part of it that was washed) back in its
