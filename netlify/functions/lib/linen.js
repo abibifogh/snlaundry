@@ -40,6 +40,7 @@ export function defaultLinen() {
     bedChangeDays: 3,
     towelChangeDays: 1,
     washAlertHours: 24,
+    labelSize: { w: 62, h: 30, margin: 5 }, // mm: the label as cut, and the edge sewn into the linen
     types: [
       // colour: the stripe on the label and the picture on staff screens
       { id: 'dsheet', name: 'Double sheet', category: 'bed', cost: 0, washLife: 200, active: true, color: '#2f6fd6' },
@@ -97,6 +98,11 @@ export async function saveLinenSetup(patch = {}, actor) {
     if (patch.bedChangeDays != null) d.bedChangeDays = clampInt(patch.bedChangeDays, 1, 60, 3);
     if (patch.towelChangeDays != null) d.towelChangeDays = clampInt(patch.towelChangeDays, 1, 60, 1);
     if (patch.washAlertHours != null) d.washAlertHours = clampInt(patch.washAlertHours, 1, 240, 24);
+    if (patch.labelSize && typeof patch.labelSize === 'object') {
+      const half = (v, min, max, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n * 2) / 2)) : def; };
+      const z = patch.labelSize;
+      d.labelSize = { w: half(z.w, 25, 194, 62), h: half(z.h, 12, 120, 30), margin: half(z.margin, 0, 20, 5) };
+    }
 
     if (Array.isArray(patch.types)) {
       const seen = new Set();

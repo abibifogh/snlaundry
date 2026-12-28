@@ -189,6 +189,16 @@ try {
     ok('still a Triple: the next set goes in whole', r.status === 200 && r.body.codes.length === 13 && r.body.kept === 0, JSON.stringify(r.body));
   }
 
+  section('Label size for sewn-in labels');
+  d = await doc();
+  ok('labels start at 62 × 30 mm with a 5 mm sewing margin', d.labelSize.w === 62 && d.labelSize.h === 30 && d.labelSize.margin === 5, JSON.stringify(d.labelSize));
+  r = await api('PUT', '/api/linen/setup', { headers: hk, body: { labelSize: { w: 90, h: 40, margin: 6 } } });
+  ok('housekeeping cannot change the label size', r.status === 403);
+  r = await api('PUT', '/api/linen/setup', { headers: A, body: { labelSize: { w: 90.3, h: 40, margin: 6 } } });
+  ok('admin saves a size, to the half millimetre', r.status === 200 && r.body.labelSize.w === 90.5 && r.body.labelSize.margin === 6, JSON.stringify(r.body.labelSize));
+  r = await api('PUT', '/api/linen/setup', { headers: A, body: { labelSize: { w: 900, h: 2, margin: -3 } } });
+  ok('sizes stay within what fits a page', r.body.labelSize.w === 194 && r.body.labelSize.h === 12 && r.body.labelSize.margin === 0, JSON.stringify(r.body.labelSize));
+
   section('Admin resets the linen');
   r = await api('POST', '/api/linen/reset', { headers: hk, body: { mode: 'clean', confirm: 'RESET' } });
   ok('housekeeping cannot reset', r.status === 403);

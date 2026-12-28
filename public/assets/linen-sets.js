@@ -130,8 +130,8 @@ function lnPrintSetLabels(codes) {
   `<div class="g">${labels}</div>`);
 }
 window.lnPrintSetLabels = lnPrintSetLabels;
-window.lnPrintSet = (id) => lnPrintSetLabels(lnSetPieces(id).map((p) => p.code));
-window.lnPrintRoomSetLabels = (i) => { const r = LN.doc.rooms[i]; lnPrintSetLabels(lnRoomSets(r.name).flatMap((s) => lnSetPieces(s.id).map((p) => p.code))); };
+window.lnPrintSet = (id) => lnDownloadLabels(lnSetPieces(id).map((p) => p.code));
+window.lnPrintRoomSetLabels = (i) => { const r = LN.doc.rooms[i]; lnDownloadLabels(lnRoomSets(r.name).flatMap((s) => lnSetPieces(s.id).map((p) => p.code))); };
 
 // A tag for each room's wardrobe: scanning it opens the wardrobe on the staff screens.
 window.lnPrintWardrobeTags = (i) => {
@@ -195,7 +195,7 @@ function lnSetsTab(v) {
             <td>${have} of ${size}${have < size ? ' <span class="ln-tag ln-amber">Short</span>' : ''}</td>
             <td class="ln-setacts">${have < size ? `<button class="small" onclick="lnSetFill('${s.id}')">Make ${size - have} new</button><button class="secondary small" onclick="lnSetFromStock('${s.id}')">From stock</button>` : ''}${ps.length ? `<button class="secondary small" onclick="lnPrintSet('${s.id}')">Labels</button>` : ''}</td></tr>`;
         }).join('')}</tbody></table></div>
-        <div class="ln-sroom-f"><button class="secondary small" onclick="lnPrintRoomSetLabels(${i})">Print all ${esc(r.name)} labels</button><button class="secondary small" onclick="lnPrintWardrobeTags(${i})">Print wardrobe tag</button></div>` : ''}
+        <div class="ln-sroom-f"><button class="secondary small" onclick="lnPrintRoomSetLabels(${i})">⬇ ${esc(r.name)} labels (PDF)</button><button class="secondary small" onclick="lnPrintWardrobeTags(${i})">Print wardrobe tag</button></div>` : ''}
       </div>`;
     }).join('') : '<p class="muted">Add rooms under Setup first.</p>'}
   </div>`;
@@ -209,7 +209,7 @@ window.lnSetFill = async (id) => {
   try {
     const r = await api('POST', `/linen/sets/${id}/fill`, {});
     await lnReload();
-    LN.setMsg = `${r.codes.length} new piece(s) made for ${esc(lnSetName(lnSet(id)))}. <button class="small" onclick="lnPrintSetLabels(${esc(JSON.stringify(r.codes))})">Print their labels</button>`;
+    LN.setMsg = `${r.codes.length} new piece(s) made for ${esc(lnSetName(lnSet(id)))}. <button class="small" onclick="lnDownloadLabels(${esc(JSON.stringify(r.codes))})">Download their labels</button>`;
     lnSetsTab($('#lnView'));
   } catch (e) { lnErr(e); }
 };
@@ -245,7 +245,7 @@ window.lnFromStockSubmit = async () => {
   try {
     const r = await api('POST', `/linen/sets/${f.id}/fill`, { codes: f.codes });
     closeModal(); await lnReload();
-    LN.setMsg = `${r.codes.length} piece(s) put in ${esc(lnSetName(lnSet(f.id)))}. They need set labels now. <button class="small" onclick="lnPrintSetLabels(${esc(JSON.stringify(r.codes))})">Print their labels</button>`;
+    LN.setMsg = `${r.codes.length} piece(s) put in ${esc(lnSetName(lnSet(f.id)))}. They need set labels now. <button class="small" onclick="lnDownloadLabels(${esc(JSON.stringify(r.codes))})">Download their labels</button>`;
     lnSetsTab($('#lnView'));
   } catch (e) { notice($('#fsMsg'), 'err', e.message); }
 };
@@ -498,7 +498,7 @@ function lnLoadPdf() {
 }
 async function lnNewPdf() {
   const prata = await lnLoadPdf();
-  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
   doc.addFileToVFS('Prata-Regular.ttf', prata);
   doc.addFont('Prata-Regular.ttf', 'Prata', 'normal');
   return doc;
@@ -519,49 +519,135 @@ function lnAllLabelCodes() {
   return [...inSets, ...live.filter((p) => !p.set || !lnSet(p.set)).map((p) => p.code)];
 }
 
-window.lnDownloadLabels = async (codes) => {
-  const list = (codes || lnAllLabelCodes()).map(lnPiece).filter(Boolean);
+// A QR code drawn as squares: sharp at any size and tiny in the file (a
+// picture per label made a few hundred labels weigh close to 100 MB).
+function lnPdfQr(doc, text, x, y, size) {
+  const q = new QRCode(document.createElement('div'), { text, width: 32, height: 32, correctLevel: QRCode.CorrectLevel.M });
+  const m = q._oQRCode, n = m.getModuleCount(), cell = size / (n + 2);
+  doc.setFillColor('#ffffff'); doc.rect(x, y, size, size, 'F');
+  doc.setFillColor(LN_BRAND.brown);
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n;) {
+      if (!m.isDark(r, c)) { c++; continue; }
+      let e = c; while (e < n && m.isDark(r, e)) e++;
+      doc.rect(x + (1 + c) * cell, y + (1 + r) * cell, (e - c) * cell + 0.02, cell + 0.02, 'F');
+      c = e;
+    }
+  }
+}
+// Shrink the text to fit (down to 70% of its size), then shorten it.
+function lnPdfFitSize(doc, text, maxW, size) {
+  let pt = size;
+  doc.setFontSize(pt);
+  while (doc.getTextWidth(String(text || '')) > maxW && pt > Math.max(4.5, size * 0.7)) doc.setFontSize(pt -= 0.25);
+  return lnPdfFit(doc, text, maxW);
+}
+
+// Label size (Linen → Sets, saved for everyone): the label as cut, and the
+// margin round its edge that gets sewn into the linen, which the design keeps out of.
+const LN_LABEL_DEFAULT = { w: 62, h: 30, margin: 5 };
+function lnLabelSize() { return { ...LN_LABEL_DEFAULT, ...(LN.doc.labelSize || {}) }; }
+// How labels of a size sit on A4: 8 mm page margins, 3 mm between labels, at most 3 across.
+function lnLabelLayout(z, count = 0) {
+  const M = 8, G = 3, usableW = 210 - 2 * M, usableH = 297 - 2 * M;
+  const cols = Math.min(3, Math.floor((usableW + G) / (z.w + G)));
+  const rows = Math.floor((usableH + G) / (z.h + G));
+  const safeW = +(z.w - 2 * z.margin).toFixed(1), safeH = +(z.h - 2 * z.margin).toFixed(1);
+  const maxFor = (n) => Math.floor(((usableW + G) / n - G) * 2) / 2; // widest label that still fits n across
+  let err = '';
+  if (cols < 1) err = `A ${z.w} mm label is wider than the page. Make it ${usableW} mm or narrower.`;
+  else if (rows < 1) err = `A ${z.h} mm label is taller than the page.`;
+  else if (safeW < 24 || safeH < 8) err = `With a ${z.margin} mm sewing margin, a ${z.w} × ${z.h} mm label leaves only ${Math.max(0, safeW)} × ${Math.max(0, safeH)} mm for the design. It needs at least 24 × 8 mm: make the label bigger or the margin smaller.`;
+  const per = Math.max(0, cols) * Math.max(0, rows);
+  return { M, G, cols, rows, per, pages: per && count ? Math.ceil(count / per) : 0, safeW, safeH, err, max3: maxFor(3), max2: maxFor(2) };
+}
+
+// Download: first the size, worked out against the page when the admin presses the button.
+window.lnDownloadLabels = (codes) => {
+  const list = (codes || lnAllLabelCodes()).filter((c) => lnPiece(c));
   if (!list.length) return toast('No labels to download yet.');
+  LN.dl = { codes: list, size: lnLabelSize() };
+  lnDrawLabelDialog();
+};
+function lnLabelSummary() {
+  const z = LN.dl.size, L = lnLabelLayout(z, LN.dl.codes.length);
+  if (L.err) return `<div class="notice err">${esc(L.err)}</div>`;
+  const why = L.cols === 3 ? '' : L.cols === 2 ? ` For 3 across, labels must be ${L.max3} mm wide or less.` : ` For 2 across, labels must be ${L.max2} mm wide or less.`;
+  return `<div class="notice info"><b>${L.cols} across × ${L.rows} down</b>: ${L.per} labels on each A4 page, ${L.pages} page${L.pages === 1 ? '' : 's'} for ${LN.dl.codes.length} label${LN.dl.codes.length === 1 ? '' : 's'}. The design fits in ${L.safeW} × ${L.safeH} mm inside the sewing margin.${why}</div>`;
+}
+function lnDrawLabelDialog() {
+  const z = LN.dl.size;
+  const f = (k, label, min, max) => `<div><label>${label}</label><input type="number" inputmode="decimal" step="0.5" min="${min}" max="${max}" value="${z[k]}" oninput="LN.dl.size.${k}=+this.value||0;$('#dlSum').innerHTML=lnLabelSummary()"></div>`;
+  openModal(`
+    <button class="ghost small close" onclick="closeModal()">✕</button>
+    <h3>Download labels</h3>
+    <p class="hint" style="margin:0 0 8px">Set the size each label is cut to, and how much of its edge is sewn into the linen. Nothing is printed in the sewing margin; a light dashed line shows where to stitch.</p>
+    <div class="toolbar">${f('w', 'Width (mm)', 25, 194)}${f('h', 'Height (mm)', 12, 120)}${f('margin', 'Sewing margin (mm)', 0, 20)}</div>
+    <div id="dlSum">${lnLabelSummary()}</div>
+    <div class="ln-foot"><button class="secondary" onclick="closeModal()">Cancel</button><button onclick="lnDownloadLabelsNow()">Download PDF</button></div>`);
+}
+window.lnLabelSummary = lnLabelSummary;
+window.lnDownloadLabelsNow = async () => {
+  const z = { w: +LN.dl.size.w, h: +LN.dl.size.h, margin: +LN.dl.size.margin };
+  const L = lnLabelLayout(z, LN.dl.codes.length);
+  if (L.err) { $('#dlSum').innerHTML = lnLabelSummary(); return; }
+  const was = lnLabelSize();
+  if (can('linenManage') && (was.w !== z.w || was.h !== z.h || was.margin !== z.margin)) {
+    try { await api('PUT', '/linen/setup', { labelSize: z }); LN.doc.labelSize = z; } catch (e) { notice($('#dlSum'), 'err', e.message); return; }
+  }
+  closeModal();
+  await lnMakeLabelsPdf(LN.dl.codes.map(lnPiece).filter(Boolean), z, L);
+};
+
+async function lnMakeLabelsPdf(list, z, L) {
   toast(`Making ${list.length} label${list.length === 1 ? '' : 's'}…`);
   let doc;
   try { doc = await lnNewPdf(); } catch (e) { return toast(e.message); }
   const b = LN_BRAND, name = state.settings?.hostelName || '';
-  const W = 62, H = 30, G = 4, M = 8, COLS = 3, ROWS = 8;
+  const m = z.margin, k = Math.min(1.6, L.safeH / 23); // type scales with the room left inside the margin
   list.forEach((p, i) => {
-    const k = i % (COLS * ROWS);
-    if (i && !k) doc.addPage();
-    const x = M + (k % COLS) * (W + G), y = M + Math.floor(k / COLS) * (H + G);
+    const at = i % L.per;
+    if (i && !at) doc.addPage();
+    const x = L.M + (at % L.cols) * (z.w + L.G), y = L.M + Math.floor(at / L.cols) * (z.h + L.G);
     const s = p.set ? lnSet(p.set) : null;
-    // card: the item's colour down the left edge, sandy cream behind
-    doc.setFillColor(lnColor(p.typeId)); doc.roundedRect(x, y, W, H, 2, 2, 'F');
-    doc.setFillColor(b.sandy); doc.roundedRect(x + 3, y, W - 3, H, 2, 2, 'F'); doc.rect(x + 3, y, 3, H, 'F');
-    doc.setDrawColor(b.rule); doc.setLineWidth(0.3); doc.roundedRect(x, y, W, H, 2, 2, 'S');
-    doc.setFillColor('#ffffff'); doc.rect(x + 5, y + 3.6, 22.8, 22.8, 'F');
-    doc.addImage(lnQr(s ? `SET:${s.id}/${p.code}` : p.code, 200), 'PNG', x + 5.4, y + 4, 22, 22);
-    const tx = x + 30, tw = W - 32;
-    let ty = y + 7;
-    if (s) {
-      doc.setFont('Prata', 'normal'); doc.setFontSize(11); doc.setTextColor(b.brown);
-      doc.text(lnPdfFit(doc, s.room, tw), tx, ty);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(b.ink);
-      doc.text(`Set ${s.n}`, tx, ty += 6.4);
-    } else {
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.setTextColor(b.ink);
-      doc.text(`No. ${Number(p.code.slice(1))}`, tx, ty += 3);
+    // The label as cut: cream all over, a fine cut line, and the stitch line in the middle of the margin.
+    doc.setFillColor(b.sandy); doc.setDrawColor(b.rule); doc.setLineWidth(0.25); doc.rect(x, y, z.w, z.h, 'FD');
+    if (m >= 1) {
+      doc.setDrawColor('#cdb998'); doc.setLineWidth(0.2); doc.setLineDashPattern([1.2, 1], 0);
+      doc.rect(x + m / 2, y + m / 2, z.w - m, z.h - m, 'S');
+      doc.setLineDashPattern([], 0);
     }
-    doc.setFillColor(lnColor(p.typeId)); doc.roundedRect(tx, ty + 2.3, 2.6, 2.6, 0.5, 0.5, 'F');
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor('#323232');
-    doc.text(lnPdfFit(doc, s ? lnSetPieceName(p) : lnTypeName(p.typeId), tw - 4), tx + 3.8, ty += 4.6);
-    doc.setDrawColor(b.rule); doc.line(tx, y + H - 6, x + W - 3, y + H - 6);
+    // Everything below stays inside the margin.
+    const sx = x + m, sy = y + m, sw = L.safeW, sh = L.safeH;
+    const stripe = Math.min(2, sw * 0.06);
+    doc.setFillColor(lnColor(p.typeId)); doc.rect(sx, sy, stripe, sh, 'F');
+    const q = Math.min(sh, sw * 0.42), qx = sx + stripe + 1;
+    lnPdfQr(doc, s ? `SET:${s.id}/${p.code}` : p.code, qx, sy + (sh - q) / 2, q);
+    const tx = qx + q + 1.8, tw = sx + sw - tx;
+    let ty = sy;
+    if (s) {
+      doc.setFont('Prata', 'normal'); doc.setTextColor(b.brown);
+      doc.text(lnPdfFitSize(doc, s.room, tw, 11 * k), tx, ty += 3.6 * k);
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(b.ink);
+      doc.text(lnPdfFitSize(doc, `Set ${s.n}`, tw, 15 * k), tx, ty += 5.9 * k);
+    } else {
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(b.ink);
+      doc.text(lnPdfFitSize(doc, `No. ${Number(p.code.slice(1))}`, tw, 17 * k), tx, ty += 6.2 * k);
+    }
+    const dot = 2.4 * k;
+    doc.setFillColor(lnColor(p.typeId)); doc.rect(tx, ty + 1.9 * k, dot, dot, 'F');
+    doc.setFont('helvetica', 'normal'); doc.setTextColor('#323232');
+    doc.text(lnPdfFitSize(doc, s ? lnSetPieceName(p) : lnTypeName(p.typeId), tw - dot - 1, 8.5 * k), tx + dot + 1, ty += 4.3 * k);
+    doc.setDrawColor(b.rule); doc.setLineWidth(0.2); doc.line(tx, sy + sh - 3.2 * k, sx + sw, sy + sh - 3.2 * k);
     const no = s ? `No. ${Number(p.code.slice(1))}` : p.code;
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(b.grey);
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(b.grey); doc.setFontSize(6.5 * k);
     const noW = doc.getTextWidth(no);
-    doc.text(no, x + W - 3, y + H - 2.6, { align: 'right' });
-    doc.setFont('Prata', 'normal'); doc.setFontSize(7.5); doc.setTextColor(b.brown);
-    doc.text(lnPdfFit(doc, name, x + W - 3 - noW - 1.5 - tx), tx, y + H - 2.6);
+    doc.text(no, sx + sw, sy + sh - 0.6 * k, { align: 'right' });
+    doc.setFont('Prata', 'normal'); doc.setTextColor(b.brown);
+    doc.text(lnPdfFitSize(doc, name, sx + sw - noW - 1.2 - tx, 7.5 * k), tx, sy + sh - 0.6 * k);
   });
   doc.save(`linen-labels-${lnToday()}.pdf`);
-};
+}
 window.lnDownloadFiltered = () => lnDownloadLabels(lnFilteredCodes());
 
 window.lnDownloadWardrobeTags = async () => {
@@ -596,7 +682,7 @@ window.lnDownloadWardrobeTags = async () => {
     doc.setDrawColor(b.rule); doc.setLineWidth(0.5); doc.line(x, ry, x + rw, ry); doc.line(x, ry + rh, x + rw, ry + rh);
     doc.setTextColor(b.ink); doc.text(room, x + 10, ry + 10);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(b.grey); doc.text('Linen wardrobe', x + 10, ry + 15.5);
-    doc.addImage(lnQr('WARD:' + r.name, 320), 'PNG', cx - 25, y + 62, 50, 50);
+    lnPdfQr(doc, 'WARD:' + r.name, cx - 25, y + 62, 50);
     doc.setFontSize(10.5); doc.text('Scan to take a set, or to put one back', cx, y + 119, { align: 'center' });
     doc.setDrawColor(b.sandy); doc.setLineWidth(0.4); doc.line(x + 8, y + 124, x + W - 8, y + 124);
     doc.setFontSize(8); doc.text(`${lnRoomSets(r.name).length} sets`, x + 8, y + 129.5);
