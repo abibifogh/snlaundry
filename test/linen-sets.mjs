@@ -158,6 +158,47 @@ try {
   d = await doc();
   ok('a rename carries the sets along', r.status === 200 && d.sets.every((s) => s.room === 'Volta River') && d.rooms[0].sets === true, JSON.stringify(r.body).slice(0, 200));
 
+  section('A room that can be a Double or a Triple');
+  {
+    const rooms = (await doc()).rooms.map((x) => ({ ...x, originalName: x.name }));
+    rooms.push({ name: 'Duafe', beds: [{ label: 'Bed', size: 'Double' }, { label: 'Sofa bed', size: 'Single', altOnly: true }],
+      towels: { btowel: 2, htowel: 2, ftowel: 1 }, alt: { name: 'Triple', mainName: 'Double', towels: { btowel: 3, htowel: 3, ftowel: 1 } } });
+    r = await api('PUT', '/api/linen/setup', { headers: A, body: { rooms } });
+    ok('Duafe is set up with a sofa bed for the Triple', r.status === 200, JSON.stringify(r.body).slice(0, 200));
+    r = await api('POST', '/api/linen/sets', { headers: A, body: { room: 'Duafe', count: 2 } });
+    const [t1, t2] = r.body.sets.map((x) => x.id);
+    r = await api('POST', `/api/linen/sets/${t1}/fill`, { headers: A, body: {} });
+    ok('a set holds enough for the Triple: both beds and the bigger towel set', r.body.codes.length === 3 + 3 + 7, r.body.codes.length);
+    await api('POST', `/api/linen/sets/${t2}/fill`, { headers: A, body: {} });
+    r = await api('POST', '/api/linen/take', { headers: hk, body: { set: t1 } });
+    d = await doc();
+    const duafe = d.rooms.find((x) => x.name === 'Duafe');
+    const sofa = duafe.beds.find((b) => b.altOnly);
+    ok('booked as a Double, only the double bed and its towels go in', r.status === 200 && r.body.codes.length === 3 + 5 && r.body.kept === 5, JSON.stringify(r.body));
+    ok('the sofa bed stays unmade and its linen stays in the wardrobe', sofa.state !== 'made' && of(d, t1).filter((p) => p.status === 'clean').length === 5);
+    r = await api('POST', '/api/linen/take', { headers: hk, body: { set: t1, part: 'extra' } });
+    ok('nothing extra is needed while it is a Double', r.status === 400 && /everything/.test(r.body.error), JSON.stringify(r.body));
+    await api('POST', '/api/linen/booking', { headers: A, body: { room: 'Duafe', alt: true } });
+    r = await api('POST', '/api/linen/take', { headers: hk, body: { set: t1, part: 'extra' } });
+    d = await doc();
+    ok('booked as a Triple: the sofa bed linen and the extra towels come from the same set', r.status === 200 && r.body.codes.length === 3 + 2, JSON.stringify(r.body));
+    ok('the sofa bed is made and the whole set is in the room', d.rooms.find((x) => x.name === 'Duafe').beds.find((b) => b.altOnly).state === 'made' && of(d, t1).every((p) => p.status === 'in_use'));
+    r = await api('POST', '/api/linen/strip', { headers: hk, body: { room: 'Duafe' } });
+    ok('stripping takes everything, extra bed included', r.status === 200 && r.body.off.length === 13);
+    r = await api('POST', '/api/linen/take', { headers: hk, body: { set: t2 } });
+    ok('still a Triple: the next set goes in whole', r.status === 200 && r.body.codes.length === 13 && r.body.kept === 0, JSON.stringify(r.body));
+  }
+
+  section('Label size for sewn-in labels');
+  d = await doc();
+  ok('labels start at 62 × 30 mm with a 5 mm sewing margin', d.labelSize.w === 62 && d.labelSize.h === 30 && d.labelSize.margin === 5, JSON.stringify(d.labelSize));
+  r = await api('PUT', '/api/linen/setup', { headers: hk, body: { labelSize: { w: 90, h: 40, margin: 6 } } });
+  ok('housekeeping cannot change the label size', r.status === 403);
+  r = await api('PUT', '/api/linen/setup', { headers: A, body: { labelSize: { w: 90.3, h: 40, margin: 6 } } });
+  ok('admin saves a size, to the half millimetre', r.status === 200 && r.body.labelSize.w === 90.5 && r.body.labelSize.margin === 6, JSON.stringify(r.body.labelSize));
+  r = await api('PUT', '/api/linen/setup', { headers: A, body: { labelSize: { w: 900, h: 2, margin: -3 } } });
+  ok('sizes stay within what fits a page', r.body.labelSize.w === 194 && r.body.labelSize.h === 12 && r.body.labelSize.margin === 0, JSON.stringify(r.body.labelSize));
+
   section('Admin resets the linen');
   r = await api('POST', '/api/linen/reset', { headers: hk, body: { mode: 'clean', confirm: 'RESET' } });
   ok('housekeeping cannot reset', r.status === 403);
@@ -169,7 +210,7 @@ try {
   r = await api('POST', '/api/linen/reset', { headers: A, body: { mode: 'clean', confirm: 'reset' } });
   d = await doc();
   ok('counting back in: every piece is clean, codes kept', r.status === 200 && r.body.pieces === before && d.pieces.every((p) => p.status === 'clean' || p.status === 'retired'), JSON.stringify(r.body));
-  ok('set pieces are in their wardrobe, loose ones in the storeroom', d.pieces.filter((p) => p.set).every((p) => p.loc === 'Volta River') && d.pieces.filter((p) => !p.set).every((p) => p.loc === 'store'));
+  ok('set pieces are in their wardrobe, loose ones in the storeroom', d.pieces.filter((p) => p.set).every((p) => p.loc === d.sets.find((x) => x.id === p.set).room) && d.pieces.filter((p) => !p.set).every((p) => p.loc === 'store'));
   ok('wash counts survive', d.pieces.some((p) => p.washes > 0));
   ok('beds show as not made', d.rooms.every((x) => x.beds.every((b) => b.state === 'stripped' && !b.changedAt)));
   r = await api('POST', '/api/linen/take', { headers: hk, body: { set: s1 } });
@@ -177,7 +218,7 @@ try {
   r = await api('POST', '/api/linen/reset', { headers: A, body: { mode: 'all', confirm: 'RESET' } });
   d = await doc();
   ok('starting again deletes every piece and wash', r.status === 200 && d.pieces.length === 0 && d.batches.length === 0);
-  ok('rooms, sets and items are kept', d.rooms.length === 2 && d.sets.length === 3 && d.types.length === 6);
+  ok('rooms, sets and items are kept', d.rooms.length === 3 && d.sets.length === 5 && d.types.length === 6);
   r = await api('POST', `/api/linen/sets/${s1}/fill`, { headers: A, body: {} });
   ok('numbering starts again at L00001', r.body.codes[0] === 'L00001', JSON.stringify(r.body));
   ok('the log keeps a line about it', d.log.some((l) => l.action === 'Linen reset'));
