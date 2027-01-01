@@ -994,10 +994,13 @@ window.lnWriteOffSubmit = async (code) => {
 };
 
 // ---------------------------------------------------------------- reports ---
-function lnRangeStart() {
-  const n = new Date();
+// Where the chosen period starts. "Last 12 months" is this month and the eleven
+// before it, so that in January, when "This year" has only just begun, there is
+// still a full year to look at.
+function lnRangeStart(n = new Date()) {
   if (LN.range === 'month') return new Date(n.getFullYear(), n.getMonth(), 1);
   if (LN.range === '3m') return new Date(n.getFullYear(), n.getMonth() - 2, 1);
+  if (LN.range === '12m') return new Date(n.getFullYear(), n.getMonth() - 11, 1);
   if (LN.range === 'year') return new Date(n.getFullYear(), 0, 1);
   return new Date(0);
 }
@@ -1033,7 +1036,7 @@ function lnReports(v) {
   missing.forEach((p) => { const k = (p.missingFrom || 'Unknown').replace(/ (W-\d+|count)$/, ''); sources[k] = (sources[k] || 0) + 1; });
   v.innerHTML = `
     <div class="ln-head"><div><h2>Losses & reorder</h2><p class="hint">What went missing or was damaged, what it cost, and what to buy.</p></div>
-      <div class="toolbar"><div><label>Period</label><select onchange="LN.range=this.value;lnGo('reports')">${[['month', 'This month'], ['3m', 'Last 3 months'], ['year', 'This year'], ['all', 'All time']].map(([k, l]) => `<option value="${k}" ${LN.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="toolbar"><div><label>Period</label><select onchange="LN.range=this.value;lnGo('reports')">${[['month', 'This month'], ['3m', 'Last 3 months'], ['12m', 'Last 12 months'], ['year', 'This year'], ['all', 'All time']].map(([k, l]) => `<option value="${k}" ${LN.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <button class="secondary small" onclick="lnExportCsv()">Export all pieces (CSV)</button></div></div>
     <div class="stats">
       <div class="stat"><div class="k">Missing now</div><div class="v" style="color:${missing.length ? 'var(--danger)' : 'inherit'}">${missing.length}</div><div class="muted" style="font-size:12px">${money(sumCost(missing))} to replace</div></div>
