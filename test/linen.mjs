@@ -1,7 +1,8 @@
 // Bed linen and towels: every piece tracked from shelf to bed to wash and back.
 // Drives the API the same way the other suites do, against the file store.
 
-import { rmSync, mkdtempSync } from 'node:fs';
+import { rmSync, mkdtempSync, readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -255,6 +256,40 @@ try {
   section('Backup includes linen');
   r = await api('GET', '/api/backup', { headers: A });
   ok('backup carries the linen document', r.status === 200 && r.body.linen && r.body.linen.pieces.length === 14, `pieces ${r.body.linen && r.body.linen.pieces.length}`);
+
+  // The screen's own code (public/assets/linen.js), run here with no browser: it
+  // only needs the two helpers it borrows from app.js.
+  section('Losses & reorder: the period');
+  const page = vm.createContext({ money: (n) => String(n), esc: (x) => String(x) });
+  page.window = page;
+  vm.runInContext(readFileSync(new URL('../public/assets/linen.js', import.meta.url), 'utf8'), page, { filename: 'linen.js' });
+  const startOf = (range, today) => { page.range = range; page.today = today; return vm.runInContext('LN.range = range; lnRangeStart(today)', page); };
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const newYear = new Date(2027, 0, 1, 9);
+  ok('on 1 January "This year" has only just begun', ymd(startOf('year', newYear)) === '2027-01-01', ymd(startOf('year', newYear)));
+  ok('"Last 12 months" still reaches back through the year before', ymd(startOf('12m', newYear)) === '2026-02-01', ymd(startOf('12m', newYear)));
+  ok('it is this month and the eleven before it', ymd(startOf('12m', new Date(2027, 6, 20))) === '2026-08-01' && ymd(startOf('12m', new Date(2027, 11, 31))) === '2027-01-01');
+  ok('"Last 3 months" in January goes back to November', ymd(startOf('3m', newYear)) === '2026-11-01', ymd(startOf('3m', newYear)));
+  ok('with no date given it reads the clock', ymd(startOf('12m', undefined)) === ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 11, 1)));
+
+  // One piece written off eleven months ago, worked out from today.
+  doc = (await api('GET', '/api/linen', { headers: A })).body;
+  const gone = doc.pieces.filter((p) => p.status === 'retired' && ['lost', 'charged'].includes(p.retiredReason));
+  const now = new Date(), longAgo = new Date(now.getFullYear(), now.getMonth() - 11, 15);
+  if (gone.length) gone[0].statusAt = longAgo.toISOString();
+  const lostIn = (range) => {
+    page.range = range; page.doc = doc; page.v = {};
+    vm.runInContext('LN.range = range; LN.doc = doc; lnReports(v)', page);
+    const m = /Lost \/ charged<\/div><div class="v">(\d+)</.exec(page.v.innerHTML);
+    return { n: m ? Number(m[1]) : NaN, html: page.v.innerHTML };
+  };
+  const sameYear = longAgo.getFullYear() === now.getFullYear() ? 0 : 1; // only in December is eleven months ago still this year
+  ok('there is a lost piece to count', gone.length >= 1, `lost or charged: ${gone.length}`);
+  ok('the picker offers "Last 12 months" beside "This year"', /<option value="12m" selected>Last 12 months<\/option><option value="year" >This year<\/option>/.test(lostIn('12m').html));
+  ok('a piece lost eleven months ago is counted in "Last 12 months"', lostIn('12m').n === gone.length, `${lostIn('12m').n} of ${gone.length}`);
+  ok('and in "All time"', lostIn('all').n === gone.length, `${lostIn('all').n} of ${gone.length}`);
+  ok('but not in "This month" or "Last 3 months"', lostIn('month').n === gone.length - 1 && lostIn('3m').n === gone.length - 1, `${lostIn('month').n}, ${lostIn('3m').n}`);
+  ok('"This year" still starts on 1 January', lostIn('year').n === gone.length - sameYear, `${lostIn('year').n} of ${gone.length}`);
 } catch (err) {
   fail++; out.push(`\n💥 ${err.stack || err}`);
 }
